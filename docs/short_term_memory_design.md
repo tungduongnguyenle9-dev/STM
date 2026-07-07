@@ -117,16 +117,17 @@ Story này chỉ bao gồm short-term memory. Long-term memory được loại t
 
 ## 7. Memory Schema
 
-Short-term memory schema phải bao gồm đầy đủ các field được yêu cầu trong acceptance criteria.
+Short-term memory schema must include all fields required by the acceptance criteria.
 
-Schema dưới đây được mô tả theo dạng Pydantic-style để dễ chuyển sang implementation sau này.
+The schema below is represented in Pydantic-style format to make the design implementation-ready.
+It also includes basic size constraints, state consistency validation, metadata tracking, and expiration support to prevent memory bloat and inconsistent memory state.
 
 ```python
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class MessageRole(str, Enum):
@@ -136,10 +137,18 @@ class MessageRole(str, Enum):
     TOOL = "tool"
 
 
+class MessageType(str, Enum):
+    TEXT = "text"
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+
+
 class TaskStatus(str, Enum):
     IDLE = "idle"
     IN_PROGRESS = "in_progress"
+    WAITING = "waiting"
     BLOCKED = "blocked"
+    PAUSED = "paused"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
@@ -150,56 +159,225 @@ class ToolStatus(str, Enum):
     PENDING = "pending"
 
 
+class FactValueType(str, Enum):
+    TEXT = "text"
+    NUMBER = "number"
+    BOOLEAN = "boolean"
+    LIST = "list"
+    DICT = "dict"
+
+
+MemoryValue = (
+    str
+    | int
+    | float
+    | bool
+    | list[str | int | float | bool]
+    | dict[str, str | int | float | bool]
+)
+
+
 class RecentMessage(BaseModel):
+    message_id: str
     role: MessageRole
-    content: str
+    content: str = Field(max_length=4000)
+    message_type: MessageType = MessageType.TEXT
+    parent_message_id: str | None = None
+    tool_call_id: str | None = None
     created_at: datetime
 
 
 class TaskState(BaseModel):
     status: TaskStatus = TaskStatus.IDLE
-    completed_steps: list[str] = Field(default_factory=list)
-    pending_steps: list[str] = Field(default_factory=list)
+    status_reason: str | None = None
+    completed_steps: list[str] = Field(default_factory=list, max_length=20)
+    pending_steps: list[str] = Field(default_factory=list, max_length=20)
     current_step: str | None = None
+
+    @model_validator(mode="after")
+    def validate_task_state(self) -> "TaskState":
+        if self.current_step is not None and self.current_step not in self.pending_steps:
+            raise ValueError("current_step must be included in pending_steps")
+
+        if self.status == TaskStatus.IDLE and self.current_step is not None:
+            raise ValueError("idle task must not have current_step")
+
+        if self.status == TaskStatus.COMPLETED and self.pending_steps:
+            raise ValueError("completed task must not have pending_steps")
+
+        if self.status in {TaskStatus.WAITING, TaskStatus.BLOCKED, TaskStatus.PAUSED}:
+            if not self.status_reason:
+                raise ValueError("waiting, blocked, and paused states must include status_reason")
+
+        return self
 
 
 class ToolState(BaseModel):
+    tool_call_id: str
     tool_name: str
     status: ToolStatus
-    input_summary: str | None = None
-    output_summary: str | None = None
-    error_message: str | None = None
+    input_summary: str | None = Field(default=None, max_length=1000)
+    output_summary: str | None = Field(default=None, max_length=2000)
+    error_message: str | None = Field(default=None, max_length=1000)
     called_at: datetime
+    completed_at: datetime | None = None
+    retry_count: int = Field(default=0, ge=0)
+    related_to_step: str | None = None
 
 
 class TemporaryFact(BaseModel):
     key: str
-    value: Any
+    value: MemoryValue
+    value_type: FactValueType
     source: Literal["user", "assistant", "tool"]
+    created_at: datetime
+    expires_at: datetime | None = None
+
+    @field_validator("value_type")
+    @classmethod
+    def validate_value_type(cls, value_type: FactValueType, info):
+        value = info.data.get("value")
+
+        if value_type == FactValueType.TEXT and not isinstance(value, str):
+            raise ValueError("value_type text requires value to be str")
+
+        if value_type == FactValueType.NUMBER and not isinstance(value, (int, float)):
+            raise ValueError("value_type number requires value to be int or float")
+
+        if value_type == FactValueType.BOOLEAN and not isinstance(value, bool):
+            raise ValueError("value_type boolean requires value to be bool")
+
+        if value_type == FactValueType.LIST and not isinstance(value, list):
+            raise ValueError("value_type list requires value to be list")
+
+        if value_type == FactValueType.DICT and not isinstance(value, dict):
+            raise ValueError("value_type dict requires value to be dict")
+
+        return value_type
+
+
+class Constraint(BaseModel):
+    text: str = Field(max_length=1000)
+    source: Literal["user", "system", "tool", "acceptance_criteria"]
+    priority: Literal["critical", "high", "medium", "low"] = "high"
     created_at: datetime
     expires_at: datetime | None = None
 
 
 class DecisionLogItem(BaseModel):
-    decision: str
-    reason: str | None = None
+    decision: str = Field(max_length=1000)
+    reason: str | None = Field(default=None, max_length=1000)
     created_at: datetime
 
 
 class ShortTermMemory(BaseModel):
     session_id: str
-    user_goal: str | None = None
-    current_task: str | None = None
-    conversation_summary: str | None = None
-    recent_messages: list[RecentMessage] = Field(default_factory=list)
+    user_goal: str | None = Field(default=None, max_length=1000)
+    current_task: str | None = Field(default=None, max_length=1000)
+    conversation_summary: str | None = Field(default=None, max_length=4000)
+
+    recent_messages: list[RecentMessage] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Keep only the latest relevant messages."
+    )
+
     task_state: TaskState = Field(default_factory=TaskState)
-    tool_state: list[ToolState] = Field(default_factory=list)
-    constraints: list[str] = Field(default_factory=list)
-    temporary_facts: list[TemporaryFact] = Field(default_factory=list)
-    open_questions: list[str] = Field(default_factory=list)
-    decision_log: list[DecisionLogItem] = Field(default_factory=list)
+
+    tool_state: list[ToolState] = Field(
+        default_factory=list,
+        max_length=5,
+        description="Keep only the latest relevant tool calls."
+    )
+
+    constraints: list[Constraint] = Field(
+        default_factory=list,
+        max_length=20
+    )
+
+    temporary_facts: list[TemporaryFact] = Field(
+        default_factory=list,
+        max_length=20
+    )
+
+    open_questions: list[str] = Field(
+        default_factory=list,
+        max_length=10
+    )
+
+    decision_log: list[DecisionLogItem] = Field(
+        default_factory=list,
+        max_length=10
+    )
+
     last_updated_at: datetime
+
+    model_config = ConfigDict(
+        use_enum_values=True,
+        str_strip_whitespace=True,
+        json_schema_extra={
+            "serialization_format": "JSON",
+            "encoding": "UTF-8",
+            "timezone": "UTC"
+        }
+    )
+
+    def cleanup_expired(self) -> int:
+        """
+        Remove expired temporary facts and constraints.
+
+        Returns:
+            Number of removed items.
+        """
+        now = datetime.now(timezone.utc)
+
+        original_fact_count = len(self.temporary_facts)
+        original_constraint_count = len(self.constraints)
+
+        self.temporary_facts = [
+            fact
+            for fact in self.temporary_facts
+            if fact.expires_at is None or fact.expires_at > now
+        ]
+
+        self.constraints = [
+            constraint
+            for constraint in self.constraints
+            if constraint.expires_at is None or constraint.expires_at > now
+        ]
+
+        removed_count = (
+            original_fact_count
+            - len(self.temporary_facts)
+            + original_constraint_count
+            - len(self.constraints)
+        )
+
+        if removed_count > 0:
+            self.last_updated_at = now
+
+        return removed_count
+
+    def estimate_size_bytes(self) -> int:
+        """
+        Estimate serialized memory size in bytes.
+        """
+        return len(self.model_dump_json().encode("utf-8"))
+
+    def to_json(self) -> str:
+        """
+        Serialize memory state to JSON.
+        """
+        return self.model_dump_json(exclude_none=True)
+
+    @classmethod
+    def from_json(cls, json_str: str) -> "ShortTermMemory":
+        """
+        Deserialize memory state from JSON.
+        """
+        return cls.model_validate_json(json_str)
 ```
+
 
 ---
 
