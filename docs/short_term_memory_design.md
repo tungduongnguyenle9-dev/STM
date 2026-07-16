@@ -146,14 +146,6 @@ class ToolStatus(str, Enum):
     PENDING = "pending"
 
 
-class ToolPayloadType(str, Enum):
-    TEXT = "text"
-    JSON = "json"
-    LIST = "list"
-    DICT = "dict"
-    FILE_REF = "file_ref"
-    BINARY_REF = "binary_ref"
-    UNKNOWN = "unknown"
 
 
 class ToolExecutionGroupStatus(str, Enum):
@@ -257,27 +249,6 @@ class TaskState(BaseModel):
         return self
 
 
-class ToolPayload(BaseModel):
-    payload_type: ToolPayloadType
-
-    summary: str | None = Field(
-        default=None,
-        max_length=2000,
-        description="Short summary used for agent reasoning.",
-    )
-
-    content: MemoryValue | None = Field(
-        default=None,
-        description="Small JSON-serializable payload snapshot.",
-    )
-
-    content_ref: str | None = Field(
-        default=None,
-        max_length=1000,
-        description="Reference to full raw payload stored outside short-term memory.",
-    )
-
-    is_truncated: bool = False
 
 
 class ToolState(BaseModel):
@@ -285,8 +256,23 @@ class ToolState(BaseModel):
     tool_name: str
     status: ToolStatus
 
-    input_payload: ToolPayload | None = None
-    output_payload: ToolPayload | None = None
+    input_summary: str | None = Field(
+        default=None,
+        max_length=1000,
+        description=(
+            "Short reasoning-level description of why the tool was called "
+            "and what input/query was used. This is not the raw tool input."
+        ),
+    )
+
+    output_summary: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Distilled result useful for agent reasoning. "
+            "This is never the raw tool output payload."
+        ),
+    )
 
     error_message: str | None = Field(default=None, max_length=1000)
 
@@ -299,6 +285,7 @@ class ToolState(BaseModel):
 
     execution_group_id: str | None = None
     depends_on: list[str] = Field(default_factory=list, max_length=10)
+
     result_consumed: bool = False
 
 
@@ -367,7 +354,7 @@ class Constraint(BaseModel):
 
     text: str = Field(max_length=1000)
 
-    source: Literal["user", "agent_system", "tool", "acceptance_criteria"]
+    source: Literal["user", "tool"]
 
     priority: Priority = "high"
 
@@ -462,7 +449,10 @@ class ConversationSummary(BaseModel):
     summary_ref: str | None = Field(
         default=None,
         max_length=1000,
-        description="Reference to full or historical summary stored outside short-term memory.",
+        description=(
+            "Reference to a more detailed or historical summary stored outside "
+            "short-term memory. This is not the raw conversation history."
+        ),
     )
 
     created_at: datetime
@@ -575,21 +565,23 @@ class ShortTermMemory(BaseModel):
 
 ## 7. Bảng tóm tắt các trường trong ShortTermMemory
 
-| Field                   | Type                          | Bắt buộc | Ý nghĩa                                                                                               |
-| ----------------------- | ----------------------------- | -------: | ----------------------------------------------------------------------------------------------------- |
-| `session_id`            | `str`                         |       Có | ID của session hiện tại. Dùng để phân biệt memory giữa các session.                                   |
-| `user_goal`             | `str \| None`                 |    Không | Mục tiêu tổng quát của user trong session/workflow hiện tại.                                          |
-| `current_task`          | `CurrentTask \| None`         |    Không | Task hiện tại agent đang xử lý. Dùng object thay vì string để có `task_id` ổn định.                   |
-| `conversation_summary`  | `ConversationSummary \| None` |    Không | Summary có metadata của conversation. Không fix cứng `max_length`, size do `SummaryPolicy` kiểm soát. |
-| `recent_messages`       | `list[RecentMessage]`         |    Không | Các message gần đây còn liên quan đến reasoning. Không lưu full conversation history.                 |
-| `task_state`            | `TaskState`                   |       Có | Trạng thái của task hiện tại: status, current step, completed steps, pending steps.                   |
-| `tool_state`            | `list[ToolState]`             |    Không | Danh sách tool calls gần đây, gồm input/output payload, trạng thái, retry, result consumption.        |
-| `tool_execution_groups` | `list[ToolExecutionGroup]`    |    Không | Nhóm các tool calls chạy song song hoặc cùng phục vụ một step.                                        |
-| `constraints`           | `list[Constraint]`            |    Không | Các rule/constraint đang ảnh hưởng đến hành vi agent. Có source, priority, scope, status.             |
-| `temporary_facts`       | `list[TemporaryFact]`         |    Không | Các fact tạm thời phục vụ task hiện tại. Có status, source, value_type, superseding.                  |
-| `open_questions`        | `list[OpenQuestion]`          |    Không | Các câu hỏi agent đã hỏi user nhưng có thể chưa được trả lời hết. Có status riêng cho từng câu.       |
-| `decision_log`          | `list[DecisionLogItem]`       |    Không | Các quyết định quan trọng đã được chốt trong session/workflow.                                        |
-| `last_updated_at`       | `datetime`                    |       Có | Thời điểm memory được update lần cuối.                                                                |
+| Field                   | Type                          | Ý nghĩa                                                                                               |
+| ----------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `session_id`            | `str`                         | ID của session hiện tại. Dùng để phân biệt memory giữa các session.                                   |
+| `user_goal`             | `str \| None`                 | Mục tiêu tổng quát của user trong session/workflow hiện tại.                                          |
+| `current_task`          | `CurrentTask \| None`         | Task hiện tại agent đang xử lý. Dùng object thay vì string để có `task_id` ổn định.                   |
+| `conversation_summary`  | `ConversationSummary \| None` | Summary có metadata của conversation. Không fix cứng `max_length`, size do `SummaryPolicy` kiểm soát. |
+| `recent_messages`       | `list[RecentMessage]`         | Các message gần đây còn liên quan đến reasoning. Không lưu full conversation history.                 |
+| `task_state`            | `TaskState`                   | Trạng thái của task hiện tại: status, current step, completed steps, pending steps.                   |
+| `tool_state`            | `list[ToolState]`             | Danh sách tool calls gần đây, gồm input/output payload, trạng thái, retry, result consumption.        |
+| `tool_execution_groups` | `list[ToolExecutionGroup]`    | Nhóm các tool calls chạy song song hoặc cùng phục vụ một step.                                        |
+| `constraints`           | `list[Constraint]`            | Các rule/constraint đang ảnh hưởng đến hành vi agent. Có source, priority, scope, status.             |
+| `temporary_facts`       | `list[TemporaryFact]`         | Các fact tạm thời phục vụ task hiện tại. Có status, source, value_type, superseding.                  |
+| `open_questions`        | `list[OpenQuestion]`          | Các câu hỏi agent đã hỏi user nhưng có thể chưa được trả lời hết. Có status riêng cho từng câu.       |
+| `decision_log`          | `list[DecisionLogItem]`       | Các quyết định quan trọng đã được chốt trong session/workflow.                                        |
+| `last_updated_at`       | `datetime`                    | Thời điểm memory được update lần cuối.                                                                |
+
+> Note: AC2 yêu cầu các field này phải được định nghĩa trong schema. Việc một field có thể `None` hoặc empty list ở runtime được thể hiện trực tiếp trong `Type`, ví dụ `CurrentTask | None` hoặc `list[ToolState]`.
 
 ---
 
@@ -703,6 +695,8 @@ conversation_summary: ConversationSummary | None = None
 ```
 
 Summary size nên được kiểm soát bởi `SummaryPolicy` hoặc `MemoryBudget`, không fix cứng trong schema.
+
+`summary_ref` chỉ trỏ tới bản summary chi tiết hơn hoặc historical summary được lưu bên ngoài short-term memory. Nó không trỏ tới full raw conversation history.
 
 ---
 
@@ -1008,6 +1002,8 @@ Conversation summary cần lưu metadata để debug:
 * estimated token count
 * truncated status
 * summary reference
+
+`summary_ref` dùng để trỏ tới bản summary chi tiết hơn hoặc historical summary bên ngoài short-term memory. Nó không đại diện cho raw conversation history.
 
 ---
 
@@ -1369,7 +1365,314 @@ MemoryManager = lifecycle logic.
 
 ---
 
-## 14. Acceptance Criteria Mapping
+
+## 14. Ví dụ theo từng field
+
+Các ví dụ dưới đây chỉ minh họa cách từng field có thể được lưu trong short-term memory. Đây không phải ví dụ trước/sau.
+
+### 14.1. `session_id`
+
+```json
+{
+  "session_id": "session_001"
+}
+```
+
+`session_id` giúp phân biệt memory của session hiện tại với các session khác.
+
+---
+
+### 14.2. `user_goal`
+
+```json
+{
+  "user_goal": "Define short-term memory scope and schema for an LLM Agent."
+}
+```
+
+`user_goal` lưu mục tiêu tổng quát của user trong session/workflow hiện tại.
+
+---
+
+### 14.3. `current_task`
+
+```json
+{
+  "current_task": {
+    "task_id": "task_001",
+    "title": "Define short-term memory schema",
+    "description": "Design the scope, schema, and lifecycle rules for short-term memory.",
+    "created_at": "2026-07-13T03:00:00Z",
+    "updated_at": "2026-07-13T03:30:00Z"
+  }
+}
+```
+
+`current_task` là object để task có ID ổn định và các phần khác có thể reference đúng task.
+
+---
+
+### 14.4. `conversation_summary`
+
+```json
+{
+  "conversation_summary": {
+    "summary_id": "summary_001",
+    "content": "The user is defining short-term memory scope and schema. The design separates short-term memory from long-term memory, adds structured task state, tool state, temporary facts, constraints, open questions, and summary policy.",
+    "summary_version": 1,
+    "strategy": "running_summary",
+    "covered_from_message_id": "msg_001",
+    "covered_to_message_id": "msg_030",
+    "estimated_token_count": 120,
+    "is_truncated": false,
+    "summary_ref": null,
+    "created_at": "2026-07-13T03:30:00Z",
+    "updated_at": null
+  }
+}
+```
+
+`conversation_summary` không bị fix cứng `max_length`. Summary budget được kiểm soát bởi `SummaryPolicy` và `MemoryManager`.
+
+---
+
+### 14.5. `recent_messages`
+
+```json
+{
+  "recent_messages": [
+    {
+      "message_id": "msg_030",
+      "role": "user",
+      "content": "Please add examples for each schema field.",
+      "message_type": "text",
+      "parent_message_id": "msg_029",
+      "tool_call_id": null,
+      "created_at": "2026-07-13T03:35:00Z"
+    }
+  ]
+}
+```
+
+`recent_messages` chỉ giữ các message gần đây còn liên quan, không lưu toàn bộ conversation history.
+
+---
+
+### 14.6. `task_state`
+
+```json
+{
+  "task_state": {
+    "task_id": "task_001",
+    "status": "in_progress",
+    "status_reason": null,
+    "completed_steps": [
+      "Define memory boundary",
+      "Define main schema fields"
+    ],
+    "pending_steps": [
+      "Add lifecycle rules",
+      "Add examples"
+    ],
+    "current_step": "Add lifecycle rules"
+  }
+}
+```
+
+`task_state.task_id` phải khớp với `current_task.task_id`.
+
+---
+
+### 14.7. `tool_state`
+
+```json
+{
+  "tool_state": [
+    {
+      "tool_call_id": "tool_001",
+      "tool_name": "file_search",
+      "status": "success",
+      "input_payload": {
+        "payload_type": "text",
+        "summary": "Search for review comments related to short-term memory schema.",
+        "content": "short-term memory schema review comments",
+        "content_ref": null,
+        "is_truncated": false
+      },
+      "output_payload": {
+        "payload_type": "dict",
+        "summary": "Found comments about unclear ToolState, fixed summary length, and missing lifecycle rules.",
+        "content": {
+          "matched_comments": 3
+        },
+        "content_ref": "tool_logs/tool_001/output.json",
+        "is_truncated": true
+      },
+      "error_message": null,
+      "called_at": "2026-07-13T03:10:00Z",
+      "completed_at": "2026-07-13T03:10:03Z",
+      "retry_count": 0,
+      "related_task_id": "task_001",
+      "related_step": "Review comments",
+      "execution_group_id": null,
+      "depends_on": [],
+      "result_consumed": true
+    }
+  ]
+}
+```
+
+`tool_state` lưu tool call gần đây, bao gồm input/output payload, trạng thái, retry, task/step liên quan và việc result đã được consume chưa.
+
+---
+
+### 14.8. `tool_execution_groups`
+
+```json
+{
+  "tool_execution_groups": [
+    {
+      "execution_group_id": "group_001",
+      "related_task_id": "task_001",
+      "related_step": "Collect context",
+      "tool_call_ids": [
+        "tool_001",
+        "tool_002"
+      ],
+      "status": "partial_success",
+      "started_at": "2026-07-13T03:15:00Z",
+      "completed_at": null
+    }
+  ]
+}
+```
+
+`tool_execution_groups` dùng để track một nhóm tool calls chạy song song hoặc cùng phục vụ một step.
+
+---
+
+### 14.9. `constraints`
+
+```json
+{
+  "constraints": [
+    {
+      "constraint_id": "constraint_001",
+      "text": "Long-term memory and storage backend implementation are out of scope for this story.",
+      "source": "acceptance_criteria",
+      "priority": "critical",
+      "scope": "task",
+      "status": "active",
+      "source_message_id": null,
+      "source_tool_call_id": null,
+      "source_question_id": null,
+      "related_task_id": "task_001",
+      "related_step": null,
+      "created_at": "2026-07-13T03:00:00Z",
+      "updated_at": null,
+      "expires_at": null,
+      "supersedes_constraint_id": null
+    }
+  ]
+}
+```
+
+`constraints` lưu rule đang ảnh hưởng đến hành vi agent, có source, priority, scope, status và traceability.
+
+---
+
+### 14.10. `temporary_facts`
+
+```json
+{
+  "temporary_facts": [
+    {
+      "fact_id": "fact_001",
+      "key": "summary_budget_unit",
+      "value": "token",
+      "value_type": "text",
+      "status": "active",
+      "source": "open_question",
+      "source_message_id": "msg_020",
+      "source_tool_call_id": null,
+      "source_question_id": "q_001",
+      "related_task_id": "task_001",
+      "created_at": "2026-07-13T03:20:00Z",
+      "updated_at": null,
+      "expires_at": null,
+      "supersedes_fact_id": null
+    }
+  ]
+}
+```
+
+`temporary_facts` lưu thông tin tạm thời cần dùng trong task hiện tại, có type, source, status và lifecycle rõ ràng.
+
+---
+
+### 14.11. `open_questions`
+
+```json
+{
+  "open_questions": [
+    {
+      "question_id": "q_001",
+      "question": "Should conversation summary size be controlled by schema max_length or runtime policy?",
+      "status": "answered",
+      "answer": "It should be controlled by runtime policy using token budget.",
+      "asked_at": "2026-07-13T03:18:00Z",
+      "answered_at": "2026-07-13T03:19:00Z",
+      "asked_in_message_id": "msg_018",
+      "answered_by_message_id": "msg_019",
+      "related_task_id": "task_001",
+      "related_step": "Fix conversation summary design",
+      "priority": "high",
+      "expires_at": null
+    }
+  ]
+}
+```
+
+`open_questions` lưu từng câu hỏi với trạng thái riêng, nên có thể xử lý case user chỉ trả lời một phần.
+
+---
+
+### 14.12. `decision_log`
+
+```json
+{
+  "decision_log": [
+    {
+      "decision_id": "decision_001",
+      "decision": "Use SummaryPolicy instead of hard-coded max_length for conversation summary.",
+      "reason": "Summary size should depend on token budget and runtime configuration, not schema-level character limit.",
+      "source_message_id": "msg_025",
+      "source_tool_call_id": null,
+      "source_question_id": "q_001",
+      "related_task_id": "task_001",
+      "created_at": "2026-07-13T03:25:00Z"
+    }
+  ]
+}
+```
+
+`decision_log` lưu các quyết định đã chốt để agent không đổi hướng lung tung trong cùng workflow.
+
+---
+
+### 14.13. `last_updated_at`
+
+```json
+{
+  "last_updated_at": "2026-07-13T03:40:00Z"
+}
+```
+
+`last_updated_at` cho biết thời điểm short-term memory được update lần cuối.
+
+---
+
+## 15. Acceptance Criteria Mapping
 
 ### AC1: Purpose, boundary, limitations clearly defined
 
@@ -1431,9 +1734,9 @@ Covered in:
 
 ---
 
-## 15. Design Notes
+## 16. Design Notes
 
-### 15.1. Why `conversation_summary` is an object
+### 16.1. Why `conversation_summary` is an object
 
 `conversation_summary` should not be a plain string with fixed `max_length`.
 
@@ -1449,7 +1752,7 @@ Therefore summary limit should be controlled by `SummaryPolicy`, not by hard-cod
 
 ---
 
-### 15.2. Why `ToolPayload` exists
+### 16.2. Why `ToolPayload` exists
 
 Tool input/output can be:
 
@@ -1466,7 +1769,7 @@ A simple `output_summary: str` cannot represent these cases.
 
 ---
 
-### 15.3. Why `OpenQuestion` is not `list[str]`
+### 16.3. Why `OpenQuestion` is not `list[str]`
 
 A plain string list cannot track:
 
@@ -1482,7 +1785,7 @@ Therefore open questions need ID and status.
 
 ---
 
-### 15.4. Why `TemporaryFact` has status and superseding
+### 16.4. Why `TemporaryFact` has status and superseding
 
 Temporary facts may conflict.
 
@@ -1502,7 +1805,7 @@ Without `status` and `supersedes_fact_id`, agent cannot know which fact is activ
 
 ---
 
-### 15.5. Why `Constraint` has scope and status
+### 16.5. Why `Constraint` has scope and status
 
 Constraints may apply to:
 
@@ -1522,7 +1825,7 @@ Therefore constraints need:
 
 ---
 
-## 16. Final Notes
+## 17. Final Notes
 
 This document defines the design and schema for short-term memory.
 
