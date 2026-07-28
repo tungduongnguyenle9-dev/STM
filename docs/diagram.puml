@@ -1,0 +1,58 @@
+```mermaid
+flowchart LR
+
+%% ==========================
+%% MODULES
+%% ==========================
+
+subgraph Modules
+    U[User]
+    MM[MemoryManager]
+    A[Agent]
+    R[(Redis STM)]
+end
+
+%% ==========================
+%% DATA
+%% ==========================
+
+subgraph Data
+    STM1[STM State 1]
+    STM2[STM State 2]
+    STM3[STM State 3]
+end
+
+%% ==========================
+%% SESSION INIT
+%% ==========================
+
+U -->|Start Session| MM
+MM -->|Create STM| STM1
+MM -->|Save STM| R
+
+%% ==========================
+%% TURN 1
+%% ==========================
+
+U -->|User Message #1| MM
+MM -->|Load STM| R
+R --> STM1
+MM -->|Pre-update STM| STM2
+MM -->|Provide Context| A
+A -->|Assistant Response| MM
+MM -->|Post-update STM| R
+R --> STM2
+
+%% ==========================
+%% TURN 2
+%% ==========================
+
+U -->|User Message #2| MM
+MM -->|Load STM| R
+R --> STM2
+MM -->|Pre-update STM| STM3
+MM -->|Provide Context| A
+A -->|Assistant Response| MM
+MM -->|Post-update STM| R
+R --> STM3
+```
