@@ -55,6 +55,7 @@ Trong scope của story này, **long-term memory là out of scope**.
 Short-term Memory cần lưu:
 
 * `session_id`
+* `revision`
 * `user_goal`
 * `current_task`
 * `conversation_summary`
@@ -90,12 +91,12 @@ Các phần sau không thuộc scope của story này:
 * Cross-session personalization.
 * Recommendation dựa trên lịch sử dài hạn.
 * Vector database implementation.
-* Redis/database implementation.
+* Persistence layer khác ngoài Redis.
 * Full memory retrieval engine.
 * Full prompt assembly engine.
 * Raw tool logging storage implementation.
 
-Story này chỉ tập trung vào **design document và schema**.
+Story này tập trung vào **design document, schema và kiến trúc persistence bằng Redis**. Implementation sẽ được thực hiện ở giai đoạn tiếp theo.
 
 ---
 
@@ -459,14 +460,10 @@ class ConversationSummary(BaseModel):
     updated_at: datetime | None = None
 
 
-class SummaryPolicy(BaseModel):
-    max_summary_tokens: int = Field(gt=0)
-    max_summary_messages: int = Field(gt=0)
-    summarization_trigger_ratio: float = Field(default=0.8, ge=0, le=1)
-
-
 class ShortTermMemory(BaseModel):
     session_id: str
+    schema_version: int = Field(default=1, ge=1, le=1)
+    revision: int = Field(default=0, ge=0)
 
     user_goal: str | None = Field(default=None, max_length=1000)
 
@@ -568,12 +565,14 @@ class ShortTermMemory(BaseModel):
 | Field                   | Type                          | Ý nghĩa                                                                                               |
 | ----------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `session_id`            | `str`                         | ID của session hiện tại. Dùng để phân biệt memory giữa các session.                                   |
+| `schema_version`        | `int`                         | Phiên bản cấu trúc JSON persisted; độc lập với revision dùng cho concurrency.                         |
+| `revision`              | `int`                         | Phiên bản aggregate dùng cho optimistic locking; bắt đầu từ `0`.                                     |
 | `user_goal`             | `str \| None`                 | Mục tiêu tổng quát của user trong session/workflow hiện tại.                                          |
 | `current_task`          | `CurrentTask \| None`         | Task hiện tại agent đang xử lý. Dùng object thay vì string để có `task_id` ổn định.                   |
-| `conversation_summary`  | `ConversationSummary \| None` | Summary có metadata của conversation. Không fix cứng `max_length`, size do `SummaryPolicy` kiểm soát. |
+| `conversation_summary`  | `ConversationSummary \| None` | Summary có metadata của conversation và do caller cung cấp. STM không tự tạo summary.              |
 | `recent_messages`       | `list[RecentMessage]`         | Các message gần đây còn liên quan đến reasoning. Không lưu full conversation history.                 |
 | `task_state`            | `TaskState`                   | Trạng thái của task hiện tại: status, current step, completed steps, pending steps.                   |
-| `tool_state`            | `list[ToolState]`             | Danh sách tool calls gần đây, gồm input/output payload, trạng thái, retry, result consumption.        |
+| `tool_state`            | `list[ToolState]`             | Danh sách tool calls gần đây, gồm input/output summary, trạng thái, retry, result consumption.        |
 | `tool_execution_groups` | `list[ToolExecutionGroup]`    | Nhóm các tool calls chạy song song hoặc cùng phục vụ một step.                                        |
 | `constraints`           | `list[Constraint]`            | Các rule/constraint đang ảnh hưởng đến hành vi agent. Có source, priority, scope, status.             |
 | `temporary_facts`       | `list[TemporaryFact]`         | Các fact tạm thời phục vụ task hiện tại. Có status, source, value_type, superseding.                  |
@@ -592,7 +591,6 @@ class ShortTermMemory(BaseModel):
 | `RecentMessage`       | Lưu message gần đây với metadata như `message_id`, `role`, `message_type`, `parent_message_id`.       |
 | `CurrentTask`         | Biểu diễn task hiện tại bằng object có `task_id`, `title`, `description`, `created_at`, `updated_at`. |
 | `TaskState`           | Track trạng thái task: đang làm, chờ, bị block, hoàn thành, các bước đã/chưa làm.                     |
-| `ToolPayload`         | Biểu diễn input/output của tool bằng `summary`, `content`, `content_ref`, `is_truncated`.             |
 | `ToolState`           | Track từng tool call riêng lẻ.                                                                        |
 | `ToolExecutionGroup`  | Track một nhóm tool calls chạy song song hoặc cùng batch.                                             |
 | `TemporaryFact`       | Lưu fact tạm thời, có thể active, expired, cancelled hoặc superseded.                                 |
@@ -600,7 +598,6 @@ class ShortTermMemory(BaseModel):
 | `OpenQuestion`        | Lưu câu hỏi agent đã hỏi user, gồm trạng thái open/answered/partially_answered.                       |
 | `DecisionLogItem`     | Lưu quyết định đã chốt và lý do.                                                                      |
 | `ConversationSummary` | Lưu summary kèm metadata để debug và kiểm soát version/range/token estimate.                          |
-| `SummaryPolicy`       | Config/policy ngoài schema để kiểm soát summary budget, tránh hard-code length trong schema.          |
 
 ---
 
@@ -612,7 +609,6 @@ class ShortTermMemory(BaseModel):
 | `MessageType`              | `text`, `tool_call`, `tool_result`                                              | Loại message.                          |
 | `TaskStatus`               | `idle`, `in_progress`, `waiting`, `blocked`, `paused`, `completed`, `cancelled` | Trạng thái task.                       |
 | `ToolStatus`               | `success`, `failed`, `pending`                                                  | Trạng thái tool call.                  |
-| `ToolPayloadType`          | `text`, `json`, `list`, `dict`, `file_ref`, `binary_ref`, `unknown`             | Kiểu input/output payload của tool.    |
 | `ToolExecutionGroupStatus` | `pending`, `running`, `partial_success`, `success`, `failed`                    | Trạng thái nhóm tool calls.            |
 | `FactValueType`            | `text`, `number`, `boolean`, `list`, `dict`                                     | Kiểu dữ liệu của temporary fact value. |
 | `FactStatus`               | `active`, `superseded`, `expired`, `cancelled`                                  | Trạng thái temporary fact.             |
@@ -694,7 +690,7 @@ Thay vào đó dùng:
 conversation_summary: ConversationSummary | None = None
 ```
 
-Summary size nên được kiểm soát bởi `SummaryPolicy` hoặc `MemoryBudget`, không fix cứng trong schema.
+Summary do caller cung cấp. STM chỉ validate và lưu `ConversationSummary`; việc tạo hoặc giới hạn summary thuộc integration layer trong tương lai.
 
 `summary_ref` chỉ trỏ tới bản summary chi tiết hơn hoặc historical summary được lưu bên ngoài short-term memory. Nó không trỏ tới full raw conversation history.
 
@@ -739,52 +735,14 @@ Mỗi tool call có:
 * `tool_call_id`
 * `tool_name`
 * `status`
-* `input_payload`
-* `output_payload`
+* `input_summary`
+* `output_summary`
 * `called_at`
 * `completed_at`
 * `retry_count`
 * `result_consumed`
 
-Không dùng `input_summary` và `output_summary` trực tiếp nữa.
-
-Thay vào đó dùng `ToolPayload`.
-
----
-
-### 10.8. `ToolPayload`
-
-`ToolPayload` biểu diễn input hoặc output của tool.
-
-Nó gồm:
-
-* `payload_type`
-* `summary`
-* `content`
-* `content_ref`
-* `is_truncated`
-
-Ý nghĩa:
-
-```text
-summary = bản tóm tắt để agent reasoning
-content = snapshot nhỏ của raw payload, JSON-serializable
-content_ref = reference tới raw payload đầy đủ ở storage khác
-is_truncated = content có bị cắt so với raw payload không
-```
-
-Với input nhỏ, raw input có thể nằm luôn trong `content`.
-
-Với input/output lớn, short-term memory chỉ lưu summary, snapshot nhỏ và `content_ref`.
-
-Không dùng:
-
-```python
-input_raw: Any
-output_raw: Any
-```
-
-vì dễ làm memory phình to, khó serialize, khó validate.
+`input_summary` và `output_summary` chỉ chứa thông tin đã được chắt lọc phục vụ reasoning. Raw tool input/output không thuộc Short-Term Memory và không được persist bởi STM component.
 
 ---
 
@@ -931,7 +889,7 @@ Danh sách quyết định quan trọng đã được chốt trong session.
 Ví dụ:
 
 ```text
-Use ToolPayload instead of input_summary/output_summary.
+Store only bounded input/output summaries in ToolState.
 ```
 
 Decision log giúp agent không đổi ý lung tung trong cùng workflow.
@@ -972,7 +930,7 @@ Memory được update khi:
 
 Không lưu full conversation history trong short-term memory.
 
-Khi recent messages quá dài, MemoryManager nên summarize phần cũ vào `conversation_summary`.
+Khi caller đã tạo summary cho phần message cũ, caller truyền summary đó vào `MemoryManager` để lưu trong `conversation_summary`.
 
 ---
 
@@ -980,19 +938,7 @@ Khi recent messages quá dài, MemoryManager nên summarize phần cũ vào `con
 
 `conversation_summary` không hard-code max length trong schema.
 
-Summary size được kiểm soát bởi `SummaryPolicy`.
-
-Nên ưu tiên token budget thay vì character limit.
-
-Ví dụ:
-
-```python
-summary_policy = SummaryPolicy(
-    max_summary_tokens=1200,
-    max_summary_messages=50,
-    summarization_trigger_ratio=0.8,
-)
-```
+STM không tự tạo summary, không đếm token và không quyết định summarization threshold trong scope hiện tại. Caller chịu trách nhiệm tạo `ConversationSummary` và cung cấp nó cho `MemoryManager`.
 
 Conversation summary cần lưu metadata để debug:
 
@@ -1007,32 +953,11 @@ Conversation summary cần lưu metadata để debug:
 
 ---
 
-### 11.5. Tool Payload Rule
+### 11.5. Tool Summary Rule
 
 Tool input/output không lưu raw payload lớn trực tiếp trong memory.
 
-Quy tắc:
-
-```text
-Payload nhỏ → lưu vào content.
-Payload lớn → lưu summary + content snapshot + content_ref.
-```
-
-`content_ref` trỏ tới raw payload đầy đủ nằm ngoài short-term memory.
-
-Ví dụ:
-
-```json
-{
-  "payload_type": "json",
-  "summary": "Tool returned 100 search results. Top 3 are relevant.",
-  "content": {
-    "top_results": ["doc_1", "doc_2", "doc_3"]
-  },
-  "content_ref": "tool_logs/tool_001/output.json",
-  "is_truncated": true
-}
-```
+STM chỉ lưu `input_summary` và `output_summary` đã được caller chắt lọc. Việc lưu raw payload hoặc reference đến raw payload nằm ngoài scope của STM component.
 
 ---
 
@@ -1171,7 +1096,6 @@ Memory được reset khi:
 * Task đã completed và không cần giữ context.
 * User yêu cầu reset.
 * Session expired.
-* Memory vượt quá budget và đã summarize xong phần cần giữ.
 
 Reset không đồng nghĩa với xóa long-term memory, vì long-term memory out of scope.
 
@@ -1193,7 +1117,7 @@ MemoryManager chịu trách nhiệm:
 * Convert answered questions into temporary facts or decision logs.
 * Track tool execution groups.
 * Cleanup expired items.
-* Trigger summarization.
+* Lưu conversation summary do caller cung cấp.
 * Reset memory.
 
 Nói cách khác:
@@ -1210,6 +1134,8 @@ MemoryManager = lifecycle logic.
 ```json
 {
   "session_id": "session_001",
+  "schema_version": 1,
+  "revision": 3,
   "user_goal": "Design short-term memory schema for LLM Agent",
   "current_task": {
     "task_id": "task_001",
@@ -1220,7 +1146,7 @@ MemoryManager = lifecycle logic.
   },
   "conversation_summary": {
     "summary_id": "summary_001",
-    "content": "The user is revising the short-term memory design. ToolState was updated to use ToolPayload. Parallel tool calls are tracked using ToolExecutionGroup. Open questions are now stateful. CurrentTask is now an object with task_id. TemporaryFact and Constraint now support status, traceability, and superseding. ConversationSummary no longer uses a hard-coded character limit.",
+    "content": "The user is revising the short-term memory design. ToolState stores bounded input/output summaries. Parallel tool calls are tracked using ToolExecutionGroup. Open questions are now stateful. CurrentTask is now an object with task_id. TemporaryFact and Constraint support status, traceability, and superseding. ConversationSummary is supplied by the caller.",
     "summary_version": 3,
     "strategy": "running_summary",
     "covered_from_message_id": "msg_001",
@@ -1247,13 +1173,13 @@ MemoryManager = lifecycle logic.
     "status": "in_progress",
     "status_reason": null,
     "completed_steps": [
-      "Fix ToolState payload design",
+      "Define bounded ToolState summaries",
       "Add ToolExecutionGroup",
       "Fix OpenQuestion lifecycle",
       "Fix CurrentTask schema",
       "Fix TemporaryFact conflict handling",
       "Fix Constraint conflict handling",
-      "Fix ConversationSummary policy"
+      "Define caller-owned ConversationSummary"
     ],
     "pending_steps": [
       "Write final markdown document"
@@ -1265,23 +1191,8 @@ MemoryManager = lifecycle logic.
       "tool_call_id": "tool_001",
       "tool_name": "file_find",
       "status": "success",
-      "input_payload": {
-        "payload_type": "text",
-        "summary": "Search review notes for TemporaryFact and constraints issues.",
-        "content": "TemporaryFact constraints value_type source priority",
-        "content_ref": null,
-        "is_truncated": false
-      },
-      "output_payload": {
-        "payload_type": "dict",
-        "summary": "Review notes mentioned generic TemporaryFact value, missing constraint source tracking, and missing expiration cleanup.",
-        "content": {
-          "temporary_fact_issue": "value too generic",
-          "constraint_issue": "source not tracked"
-        },
-        "content_ref": "tool_logs/tool_001/output.json",
-        "is_truncated": true
-      },
+      "input_summary": "Search review notes for TemporaryFact and constraints issues.",
+      "output_summary": "Review notes mentioned generic TemporaryFact value, missing constraint source tracking, and missing expiration cleanup.",
       "error_message": null,
       "called_at": "2026-07-09T09:00:00+00:00",
       "completed_at": "2026-07-09T09:00:02+00:00",
@@ -1298,7 +1209,7 @@ MemoryManager = lifecycle logic.
     {
       "constraint_id": "constraint_001",
       "text": "Long-term memory is out of scope.",
-      "source": "acceptance_criteria",
+      "source": "user",
       "priority": "critical",
       "scope": "session",
       "status": "active",
@@ -1336,7 +1247,7 @@ MemoryManager = lifecycle logic.
       "question_id": "q_001",
       "question": "Should answered open questions be removed immediately or kept until summarization?",
       "status": "answered",
-      "answer": "Keep answered questions temporarily, then convert them into temporary_facts or decision_log during summarization.",
+      "answer": "Keep answered questions temporarily, then let the caller provide explicit temporary_fact or decision_log updates.",
       "asked_at": "2026-07-09T08:45:00+00:00",
       "answered_at": "2026-07-09T08:46:00+00:00",
       "asked_in_message_id": "msg_030",
@@ -1350,8 +1261,8 @@ MemoryManager = lifecycle logic.
   "decision_log": [
     {
       "decision_id": "decision_001",
-      "decision": "Use ToolPayload for tool input and output instead of input_summary/output_summary.",
-      "reason": "Tool input may need raw wording/tone, and tool output may be dict, list, JSON, file reference, or binary reference.",
+      "decision": "Store only bounded input/output summaries in ToolState.",
+      "reason": "Raw tool payload storage is outside the Short-Term Memory scope.",
       "source_message_id": "msg_018",
       "source_tool_call_id": null,
       "source_question_id": null,
@@ -1432,7 +1343,7 @@ Các ví dụ dưới đây chỉ minh họa cách từng field có thể đư�
 }
 ```
 
-`conversation_summary` không bị fix cứng `max_length`. Summary budget được kiểm soát bởi `SummaryPolicy` và `MemoryManager`.
+`conversation_summary` không bị fix cứng `max_length`. Summary do caller tạo và cung cấp cho `MemoryManager`.
 
 ---
 
@@ -1492,22 +1403,8 @@ Các ví dụ dưới đây chỉ minh họa cách từng field có thể đư�
       "tool_call_id": "tool_001",
       "tool_name": "file_search",
       "status": "success",
-      "input_payload": {
-        "payload_type": "text",
-        "summary": "Search for review comments related to short-term memory schema.",
-        "content": "short-term memory schema review comments",
-        "content_ref": null,
-        "is_truncated": false
-      },
-      "output_payload": {
-        "payload_type": "dict",
-        "summary": "Found comments about unclear ToolState, fixed summary length, and missing lifecycle rules.",
-        "content": {
-          "matched_comments": 3
-        },
-        "content_ref": "tool_logs/tool_001/output.json",
-        "is_truncated": true
-      },
+      "input_summary": "Search for review comments related to short-term memory schema.",
+      "output_summary": "Found comments about unclear ToolState, fixed summary length, and missing lifecycle rules.",
       "error_message": null,
       "called_at": "2026-07-13T03:10:00Z",
       "completed_at": "2026-07-13T03:10:03Z",
@@ -1559,7 +1456,7 @@ Các ví dụ dưới đây chỉ minh họa cách từng field có thể đư�
     {
       "constraint_id": "constraint_001",
       "text": "Long-term memory and storage backend implementation are out of scope for this story.",
-      "source": "acceptance_criteria",
+      "source": "user",
       "priority": "critical",
       "scope": "task",
       "status": "active",
@@ -1644,8 +1541,8 @@ Các ví dụ dưới đây chỉ minh họa cách từng field có thể đư�
   "decision_log": [
     {
       "decision_id": "decision_001",
-      "decision": "Use SummaryPolicy instead of hard-coded max_length for conversation summary.",
-      "reason": "Summary size should depend on token budget and runtime configuration, not schema-level character limit.",
+      "decision": "ConversationSummary is generated by the caller and stored by STM.",
+      "reason": "Summary generation and token-budget policy are outside the current STM scope.",
       "source_message_id": "msg_025",
       "source_tool_call_id": null,
       "source_question_id": "q_001",
@@ -1669,6 +1566,21 @@ Các ví dụ dưới đây chỉ minh họa cách từng field có thể đư�
 ```
 
 `last_updated_at` cho biết thời điểm short-term memory được update lần cuối.
+
+---
+
+### 14.14. `revision`
+
+```json
+{
+  "revision": 3
+}
+```
+
+`revision` bắt đầu từ `0`. Mỗi lần compare-and-set save thành công tăng giá trị
+này đúng một đơn vị. Writer dùng revision đã load làm `expected_revision`; nếu
+revision hiện tại trong storage đã thay đổi, repository raise
+`MemoryConflictError` và không ghi đè state mới hơn.
 
 ---
 
@@ -1710,6 +1622,7 @@ Additional field:
 | Additional Field        | Reason                                                  |
 | ----------------------- | ------------------------------------------------------- |
 | `tool_execution_groups` | Supports parallel tool calls and grouped tool execution |
+| `revision`              | Supports optimistic locking for concurrent writers      |
 
 ---
 
@@ -1748,11 +1661,11 @@ Summary behavior depends on:
 * product requirements
 * debugging needs
 
-Therefore summary limit should be controlled by `SummaryPolicy`, not by hard-coded schema validation.
+Trong scope hiện tại, STM không sở hữu summary policy. Caller chịu trách nhiệm tạo summary; STM chỉ lưu object `ConversationSummary` đã được validate.
 
 ---
 
-### 16.2. Why `ToolPayload` exists
+### 16.2. Why STM stores tool summaries
 
 Tool input/output can be:
 
@@ -1763,9 +1676,7 @@ Tool input/output can be:
 * file reference
 * binary reference
 
-A simple `output_summary: str` cannot represent these cases.
-
-`ToolPayload` allows the memory to store a reasoning summary, small JSON-safe snapshot, and reference to raw payload outside short-term memory.
+STM không sở hữu Tool Runtime hoặc raw tool storage. Vì vậy `ToolState` chỉ lưu `input_summary` và `output_summary` cần thiết cho reasoning. Raw payload tiếp tục nằm ngoài STM component.
 
 ---
 
@@ -1825,21 +1736,329 @@ Therefore constraints need:
 
 ---
 
-## 17. Final Notes
+## 17. Kiến trúc triển khai
 
-This document defines the design and schema for short-term memory.
+### 17.1. Nguyên tắc kiến trúc
 
-It does not implement storage, retrieval, summarization engine, or prompt assembly.
+Phần triển khai Short-Term Memory sử dụng Clean Architecture với ba layer:
 
-The recommended implementation should separate responsibilities:
+* **Domain:** chứa aggregate root, domain models, enums và validation rules. Domain không biết Redis hoặc repository implementation.
+* **Application:** chứa `MemoryManager` và repository interface. `MemoryManager` là application facade và là component duy nhất trong application layer được phép gọi repository.
+* **Infrastructure:** chứa Redis repository implementation và Redis-specific configuration.
+
+Dependency direction:
 
 ```text
-schema.py        → data models
-manager.py       → lifecycle logic
-store.py         → persistence layer
-summarizer.py    → summarization logic
-serializer.py    → serialization/deserialization
-policy.py        → memory budget and summary policy
+External caller
+      │
+      ▼
+Async MemoryManager
+      │
+      ├──────────────► ShortTermMemory aggregate
+      │
+      ▼
+MemoryRepository (async interface)
+      ▲
+      │ implements
+RedisMemoryRepository (async adapter) ─────► Redis
 ```
 
-This keeps the design aligned with SRP and makes the system easier to extend, test, and debug.
+LLM, Agent và Tool Runtime là các consumer có thể được tích hợp trong tương lai. Chúng không thuộc package STM và không được truy cập repository hoặc Redis trực tiếp.
+
+Repository contract:
+
+```python
+async def create(memory: ShortTermMemory) -> ShortTermMemory: ...
+async def load(session_id: str) -> ShortTermMemory: ...
+async def save(
+    memory: ShortTermMemory,
+    *,
+    expected_revision: int,
+) -> ShortTermMemory: ...
+async def delete(
+    session_id: str,
+    *,
+    expected_revision: int,
+) -> None: ...
+```
+
+`create()` là atomic, yêu cầu và lưu aggregate mới với `revision = 0`; input
+revision khác `0` raise `MemoryConflictError`. `save()` dùng compare-and-set:
+chỉ persist khi revision trong storage bằng
+`expected_revision`; `memory.revision` cũng phải bằng `expected_revision`. Sau
+khi save thành công, revision tăng đúng một đơn vị. Revision mismatch raise
+`MemoryConflictError`. Repository `delete()` cũng dùng compare-and-set.
+`MemoryManager.delete()` cung cấp idempotent public behavior bằng cách xem
+`MemoryNotFoundError` là thành công.
+
+### 17.2. Cấu trúc thư mục
+
+Mỗi domain model được đặt trong một file riêng ngay từ đầu:
+
+```text
+project-root/
+├── pyproject.toml
+├── README.md
+├── docs/
+│   ├── short_term_memory_design.md
+│   └── stm_lifecycle_flow.md
+│
+├── src/
+│   └── agent_stm/
+│       ├── __init__.py
+│       │
+│       ├── domain/
+│       │   ├── __init__.py
+│       │   ├── short_term_memory.py
+│       │   ├── recent_message.py
+│       │   ├── current_task.py
+│       │   ├── task_state.py
+│       │   ├── tool_state.py
+│       │   ├── tool_execution_group.py
+│       │   ├── constraint.py
+│       │   ├── temporary_fact.py
+│       │   ├── open_question.py
+│       │   ├── decision_log.py
+│       │   ├── conversation_summary.py
+│       │   ├── enums.py
+│       │   ├── types.py
+│       │   └── exceptions.py
+│       │
+│       ├── application/
+│       │   ├── __init__.py
+│       │   ├── memory_manager.py
+│       │   └── interfaces/
+│       │       ├── __init__.py
+│       │       └── memory_repository.py
+│       │
+│       └── infrastructure/
+│           ├── __init__.py
+│           └── redis/
+│               ├── __init__.py
+│               ├── config.py
+│               └── redis_memory_repository.py
+│
+└── tests/
+    ├── unit/
+    │   ├── domain/
+    │   └── application/
+    ├── integration/
+    │   └── redis/
+    └── architecture/
+```
+
+Trách nhiệm của các file:
+
+| File | Trách nhiệm |
+| --- | --- |
+| `short_term_memory.py` | Chứa `ShortTermMemory`, aggregate root và aggregate-wide validation. |
+| `recent_message.py` | Chứa `RecentMessage`. |
+| `current_task.py` | Chứa `CurrentTask`. |
+| `task_state.py` | Chứa `TaskState` và validation cho task lifecycle. |
+| `tool_state.py` | Chứa `ToolState`; chỉ lưu trạng thái tool dưới dạng STM data, không thực thi tool. |
+| `tool_execution_group.py` | Chứa `ToolExecutionGroup`. |
+| `constraint.py` | Chứa `Constraint`. |
+| `temporary_fact.py` | Chứa `TemporaryFact`. |
+| `open_question.py` | Chứa `OpenQuestion`. |
+| `decision_log.py` | Chứa `DecisionLogItem`. |
+| `conversation_summary.py` | Chứa `ConversationSummary`; STM chỉ lưu summary do caller cung cấp. |
+| `enums.py` | Chứa các enum được dùng chung bởi domain models. |
+| `types.py` | Chứa các type alias dùng chung như `Priority`, `MemoryScalar` và `MemoryValue`. |
+| `exceptions.py` | Chứa stable exception hierarchy của STM library. |
+| `memory_manager.py` | Chứa application facade và lifecycle orchestration. |
+| `memory_repository.py` | Chứa async `MemoryRepository` interface. |
+| `configuration/models.py` | Chứa typed immutable settings cho connection/pool và STM policy. |
+| `configuration/environment.py` | Adapter đọc settings từ environment qua `SettingsProvider`. |
+| `bootstrap/factory.py` | Composition root tạo Redis client, repository, manager, health và observer. |
+| `config.py` | Chứa immutable `RedisRepositorySettings` cho key prefix, TTL và bounded read retry. |
+| `json_memory_serializer.py` | Versioned JSON serializer và schema migration trước validation. |
+| `redis_memory_repository.py` | Chứa async `RedisMemoryRepository`. |
+
+`RedisMemoryRepository` nhận async Redis client và `RedisRepositorySettings` qua dependency
+injection. Composition root sở hữu và đóng Redis client; repository không có
+`close()` và không tự tạo connection pool. Khi load, adapter verify
+`ShortTermMemory.session_id` khớp với session ID dùng để tạo Redis key.
+
+Serializer, migration, configuration provider, health và observability được
+tách riêng vì chúng đang phục vụ trực tiếp các yêu cầu vận hành production.
+Không tạo command bus, result wrapper hay summarizer khi chưa có use case.
+
+---
+
+## 18. Public API của MemoryManager
+
+### 18.1. Vai trò
+
+`MemoryManager` là public application facade của STM library.
+
+Nó chịu trách nhiệm:
+
+* Điều phối các STM use case.
+* Load và persist aggregate thông qua async `MemoryRepository`.
+* Gọi validation và behavior của `ShortTermMemory`.
+* Cập nhật `last_updated_at` khi memory thay đổi.
+* Chuyển repository error thành stable STM library error.
+
+`MemoryManager` không:
+
+* Truy cập Redis client trực tiếp.
+* Parse hoặc suy luận ý nghĩa từ natural-language message.
+* Gọi LLM.
+* Thực thi tool.
+* Tạo conversation summary.
+* Lưu Long-Term Memory.
+
+### 18.2. Quy ước chung
+
+* Mọi method nhận `session_id` đều yêu cầu một non-empty identifier hợp lệ.
+* Mọi object đầu vào phải là domain model đã được validate.
+* Mọi operation có persistence đều là asynchronous.
+* Với optional scalar hoặc object update, `None` có nghĩa là không thay đổi field hiện tại.
+* Với collection update, `None` có nghĩa là không thay đổi collection. Collection được cung cấp sẽ được merge/upsert theo stable ID của item, không thay thế toàn bộ collection một cách ngầm định.
+* Nếu merge/upsert vượt quá capacity trong schema, collection giữ các item hiện có hoặc vừa update gần nhất.
+* `initialize()` là operation duy nhất tạo memory mới.
+* `save()` chỉ lưu một memory đã tồn tại; nó không thay thế semantics của `initialize()`.
+* Ngoại trừ `delete()`, operation trên session không tồn tại sẽ raise `MemoryNotFoundError`.
+* Các method thay đổi state trả về `ShortTermMemory` sau khi đã persist thành công.
+* Concurrent update dùng optimistic locking qua `revision`.
+* Stale revision raise `MemoryConflictError` và không được ghi đè state mới hơn.
+
+### 18.3. Method specification
+
+#### `initialize`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def initialize(session_id: str) -> ShortTermMemory` |
+| Parameters | `session_id: str` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Tạo một aggregate với default state, validate và persist nó. |
+| Error chính | Raise `MemoryAlreadyExistsError` nếu session đã có STM. |
+
+#### `load`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def load(session_id: str) -> ShortTermMemory` |
+| Parameters | `session_id: str` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Load và deserialize STM thông qua repository, sau đó trả về aggregate đã được validate. |
+| Error chính | Raise `MemoryNotFoundError` nếu session không tồn tại. |
+
+#### `save`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def save(memory: ShortTermMemory) -> ShortTermMemory` |
+| Parameters | `memory: ShortTermMemory` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Validate aggregate, cập nhật `last_updated_at` và persist toàn bộ STM hiện tại. |
+| Error chính | Raise `MemoryNotFoundError` nếu `memory.session_id` chưa được initialize; raise `MemoryConflictError` nếu `memory.revision` đã stale. |
+
+`save()` hỗ trợ integration hoặc administrative use case cần persist một aggregate hoàn chỉnh. Luồng hội thoại thông thường nên sử dụng `pre_reasoning_update()` và `post_reasoning_update()` để semantics rõ ràng hơn.
+
+#### `pre_reasoning_update`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def pre_reasoning_update(...) -> ShortTermMemory` |
+| Parameters | `session_id: str`; `user_message: RecentMessage`; `user_goal: str | None = None`; `current_task: CurrentTask | None = None`; `task_state: TaskState | None = None`; `constraint_updates: Sequence[Constraint] | None = None`; `temporary_fact_updates: Sequence[TemporaryFact] | None = None`; `open_question_updates: Sequence[OpenQuestion] | None = None` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Load STM, append user message, apply các structured update cần có trước reasoning, validate aggregate và persist state mới. |
+
+Method này không tự suy luận goal, task, constraint, fact hoặc câu trả lời từ nội dung user message. Caller chịu trách nhiệm cung cấp các structured update nếu đã có.
+
+#### `post_reasoning_update`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def post_reasoning_update(...) -> ShortTermMemory` |
+| Parameters | `session_id: str`; `assistant_message: RecentMessage`; `current_task: CurrentTask | None = None`; `task_state: TaskState | None = None`; `tool_state_updates: Sequence[ToolState] | None = None`; `tool_execution_group_updates: Sequence[ToolExecutionGroup] | None = None`; `constraint_updates: Sequence[Constraint] | None = None`; `temporary_fact_updates: Sequence[TemporaryFact] | None = None`; `open_question_updates: Sequence[OpenQuestion] | None = None`; `decision_log_updates: Sequence[DecisionLogItem] | None = None`; `conversation_summary: ConversationSummary | None = None` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Load STM, append assistant message, apply các structured update sau reasoning, validate aggregate và persist state mới. |
+
+`conversation_summary` chỉ được lưu khi caller cung cấp. `MemoryManager` không tự generate summary.
+
+#### `reset`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def reset(session_id: str) -> ShortTermMemory` |
+| Parameters | `session_id: str` |
+| Return type | `ShortTermMemory` |
+| Trách nhiệm | Thay state hiện tại bằng một aggregate default mới có cùng `session_id`, sau đó persist state mới. |
+| Error chính | Raise `MemoryNotFoundError` nếu session không tồn tại. |
+
+Reset chỉ ảnh hưởng Short-Term Memory của session. Reset dùng revision đã load
+làm expected revision và nhận revision kế tiếp sau khi save thành công; revision
+không quay lại `0`. Nó không có bất kỳ interaction nào với Long-Term Memory.
+
+#### `delete`
+
+| Thuộc tính | Đặc tả |
+| --- | --- |
+| Signature | `async def delete(session_id: str) -> None` |
+| Parameters | `session_id: str` |
+| Return type | `None` |
+| Trách nhiệm | Load revision hiện tại và conditionally delete STM thông qua repository. |
+
+`delete()` là idempotent: xóa một session không tồn tại vẫn được xem là thành công.
+
+---
+
+## 19. Lý do của các refinement
+
+### 19.1. Một file cho mỗi domain model
+
+STM aggregate đã có nhiều model với validation và lifecycle riêng. Tách từng model thành file riêng:
+
+* Giúp mỗi file có một responsibility rõ ràng.
+* Giảm kích thước và độ phức tạp của từng module.
+* Giảm merge conflict khi nhiều developer sửa các model khác nhau.
+* Cho phép test và review từng domain concept độc lập.
+* Không tạo thêm runtime abstraction hoặc class không cần thiết.
+
+Đây là tổ chức source code theo responsibility, không phải chia nhỏ business logic thành các service placeholder.
+
+### 19.2. Ổn định public boundary trước implementation
+
+Định nghĩa public API của `MemoryManager` trước implementation giúp:
+
+* Consumer chỉ phụ thuộc vào một application facade ổn định.
+* Repository và Redis không bị leak ra integration layer.
+* Pre-reasoning và post-reasoning update có semantics rõ ràng.
+* Tránh việc mỗi consumer tự thao tác aggregate theo một cách khác nhau.
+* Cho phép thay đổi Redis implementation mà không thay đổi API dành cho consumer.
+
+Thiết kế vẫn đơn giản vì API sử dụng trực tiếp domain models và return `ShortTermMemory`. Không có command bus, result wrapper, domain service placeholder hoặc infrastructure abstraction chưa cần thiết.
+
+---
+
+## 20. Final Notes
+
+Thiết kế hiện tại chỉ bao gồm Short-Term Memory component.
+
+Nó không implement:
+
+* AI Agent.
+* LLM/OpenAI integration.
+* Tool Runtime.
+* Long-Term Memory.
+* Mem0.
+* LangChain hoặc LangGraph.
+* Summarization engine.
+* Prompt assembly.
+
+Architecture giữ lại các boundary cần thiết cho production code:
+
+```text
+Domain models
+    ▲
+    │
+MemoryManager ─────► Repository interface
+                         ▲
+                         │
+                    Redis repository
+```
+
+Các abstraction mới chỉ được thêm khi có requirement và business logic thực tế, theo YAGNI.

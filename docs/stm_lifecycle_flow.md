@@ -12,127 +12,126 @@ Mỗi lượt hội thoại đều tuân theo cùng một pipeline:
 
 Điều này đảm bảo STM luôn phản ánh đúng trạng thái mới nhất của cuộc hội thoại trước khi agent bắt đầu reasoning.
 
-```text
-┌──────────────────────────┐
-│ User starts new session  │
-└────────────┬─────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ MemoryManager.initialize(session_id)         │
-│                                              │
-│ Create a new ShortTermMemory                 │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ STM after initialization                     │
-│                                              │
-│ session_id                                   │
-│ user_goal = None                             │
-│ current_task = None                          │
-│ conversation_summary = None                  │
-│ recent_messages = []                         │
-│ task_state = idle                            │
-│ tool_state = []                              │
-│ tool_execution_groups = []                   │
-│ constraints = []                             │
-│ temporary_facts = []                         │
-│ open_questions = []                          │
-│ decision_log = []                            │
-│ last_updated_at                              │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────┐
-│ User sends Message 1     │
-└────────────┬─────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ MemoryManager updates STM (Pre-reasoning)    │
-│                                              │
-│ • append user message                        │
-│ • update user_goal if needed                 │
-│ • create/update current_task                 │
-│ • update task_state                          │
-│ • update last_updated_at                     │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ Agent reasoning & tool execution             │
-│                                              │
-│ • read current STM                           │
-│ • call tools if needed                       │
-│ • raw tool outputs stay in runtime           │
-│ • derive information for memory update       │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ MemoryManager updates STM (Post-response)    │
-│                                              │
-│ • append assistant response                  │
-│ • add/update ToolState                       │
-│ • add/update ToolExecutionGroup              │
-│ • add/update TemporaryFacts                  │
-│ • add/update Constraints                     │
-│ • add/update OpenQuestions                   │
-│ • add/update DecisionLog                     │
-│ • update task_state                          │
-│ • update last_updated_at                     │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ STM after processing Message 1               │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────┐
-│ User sends Message 2     │
-└────────────┬─────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ MemoryManager updates STM (Pre-reasoning)    │
-│                                              │
-│ • append user message                        │
-│ • update current_task if needed              │
-│ • update task_state                          │
-│ • update last_updated_at                     │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ Agent reasoning & tool execution             │
-│                                              │
-│ • read updated STM                           │
-│ • resolve references                         │
-│ • call tools if needed                       │
-│ • derive new information                     │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ MemoryManager updates STM (Post-response)    │
-│                                              │
-│ • append assistant response                  │
-│ • update ToolState                           │
-│ • update ToolExecutionGroup                  │
-│ • update TemporaryFacts                      │
-│ • update Constraints                         │
-│ • update OpenQuestions                       │
-│ • update DecisionLog                         │
-│ • update task_state                          │
-│ • update last_updated_at                     │
-└────────────┬─────────────────────────────────┘
-             │
-             ▼
-┌──────────────────────────────────────────────┐
-│ STM after processing Message 2               │
-└──────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+
+%%==================== Initialization ====================
+
+Start(("Start Session"))
+
+Start --> Init["Initialize Short-Term Memory"]
+
+Init --> SaveInit["Save STM"]
+
+%%==================== Turn 1 ====================
+
+SaveInit --> Receive1[/Receive Message 1/]
+
+Receive1 --> Pre1["MemoryManager
+
+Create Session Context
+
+• Append user message
+• Create user goal if needed
+• Create current task if needed
+• Initialize task state
+• Initialize last_updated_at"]
+
+Pre1 --> Agent1["LLM Reasoning"]
+
+Agent1 --> Decision1{"Need Tool?"}
+
+Decision1 -- Yes --> Tool1["Execute Tool"]
+
+Tool1 --> Agent1
+
+Decision1 -- No --> Post1
+
+Agent1 --> Post1["MemoryManager
+
+Post-Reasoning Update
+
+• Append assistant response
+• Update ToolState
+• Update ToolExecutionGroup
+• Update TemporaryFacts
+• Update Constraints
+• Update OpenQuestions
+• Update DecisionLog
+• Update task_state
+• Update last_updated_at"]
+
+Post1 --> Save1["Save STM"]
+
+%%==================== Turn 2 ====================
+
+Save1 --> Receive2[/Receive Message 2/]
+
+Receive2 --> Pre2["MemoryManager
+
+Update Session Context
+
+• Append user message
+• Update user goal if needed
+• Update current task if needed
+• Update task_state
+• Update last_updated_at"]
+
+Pre2 --> Agent2["LLM Reasoning"]
+
+Agent2 --> Decision2{"Need Tool?"}
+
+Decision2 -- Yes --> Tool2["Execute Tool"]
+
+Tool2 --> Agent2
+
+Decision2 -- No --> Post2
+
+Agent2 --> Post2["MemoryManager
+
+Post-Reasoning Update
+
+• Append assistant response
+• Update ToolState
+• Update ToolExecutionGroup
+• Update TemporaryFacts
+• Update Constraints
+• Update OpenQuestions
+• Update DecisionLog
+• Update task_state
+• Update last_updated_at"]
+
+Post2 --> Save2["Save STM"]
+
+%%==================== Data Store ====================
+
+Redis[(Redis STM)]
+
+SaveInit -. Save STM .-> Redis
+
+Pre1 -. Load STM .-> Redis
+Save1 -. Save STM .-> Redis
+
+Pre2 -. Load STM .-> Redis
+Save2 -. Save STM .-> Redis
+
+%%==================== Styles ====================
+
+classDef start fill:#1565C0,stroke:#0D47A1,color:#fff;
+classDef input fill:#FFF8E1,stroke:#F9A825,color:#000;
+classDef memory fill:#E3F2FD,stroke:#1E88E5,color:#000;
+classDef agent fill:#E8F5E9,stroke:#43A047,color:#000;
+classDef tool fill:#FFF3E0,stroke:#FB8C00,color:#000;
+classDef db fill:#F3E5F5,stroke:#8E24AA,color:#000;
+classDef decision fill:#FFF9C4,stroke:#FBC02D,color:#000;
+
+class Start start;
+class Receive1,Receive2 input;
+class Init,Pre1,Post1,SaveInit,Save1,Pre2,Post2,Save2 memory;
+class Agent1,Agent2 agent;
+class Tool1,Tool2 tool;
+class Redis db;
+class Decision1,Decision2 decision;
 ```
 
 ### Key observations
@@ -143,6 +142,7 @@ Mỗi lượt hội thoại đều tuân theo cùng một pipeline:
   - **Post-response Update:** lưu lại kết quả reasoning và trạng thái mới sau khi Agent hoàn thành.
 - Agent luôn đọc **STM đã được cập nhật mới nhất**, thay vì đọc trực tiếp conversation history.
 - Raw tool input/output chỉ tồn tại trong runtime; STM chỉ lưu các thông tin đã được chắt lọc và có giá trị cho reasoning ở các lượt hội thoại tiếp theo.
+- Mỗi lần save dùng optimistic locking với revision đã load; save thành công tăng `revision` đúng một đơn vị, còn stale revision làm operation thất bại mà không ghi đè state mới hơn.
 
 # Ví dụ minh họa luồng Short-Term Memory (STM) trong AI Agent
 
@@ -182,6 +182,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── revision: 0
 ├── user_goal: None
 ├── current_task: None
 ├── conversation_summary: None
@@ -252,6 +253,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── revision: 2
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │
 ├── current_task:
@@ -452,6 +454,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── revision: 3
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │
 ├── current_task:
@@ -537,6 +540,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── revision: 4
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │
 ├── current_task:
