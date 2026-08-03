@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tài liệu trực quan tiếng Việt về kiến trúc Agent STM schema v1, kèm chú giải class, hàm, quan hệ và ví dụ xuyên suốt.">
+  <title>Agent STM — Tài liệu kiến trúc có chú giải</title>
+  <style>
+    :root {
+      --bg: #f3f6fb;
+      --surface: #fff;
+      --surface-2: #edf3ff;
+      --text: #172033;
+      --muted: #637087;
+      --border: #d7e0ec;
+      --blue: #315efb;
+      --green: #087f5b;
+      --purple: #7048e8;
+      --orange: #d9480f;
+      --red: #c92a2a;
+      --yellow: #f59f00;
+      --shadow: 0 16px 45px rgba(30, 47, 68, .1);
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); }
+    code { font-family: var(--mono); }
+    a { color: var(--blue); }
+    .page { width: min(1700px, calc(100% - 28px)); margin: auto; padding: 28px 0 72px; }
+    .hero, .diagram-card, .info-card, .footer-note, .example-context {
+      border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: var(--shadow);
+    }
+    .hero {
+      padding: 30px;
+      background: radial-gradient(circle at 90% 0, rgba(112,72,232,.18), transparent 34%),
+                  radial-gradient(circle at 0 100%, rgba(49,94,251,.14), transparent 35%), var(--surface);
+    }
+    .eyebrow { color: var(--blue); font-size: .78rem; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: .3rem 0 .7rem; font-size: clamp(2rem, 5vw, 3.7rem); line-height: 1.06; letter-spacing: -.04em; }
+    h2 { margin: 0; font-size: clamp(1.35rem, 3vw, 2rem); letter-spacing: -.025em; }
+    h3 { margin: 0 0 .35rem; }
+    p { margin: .45rem 0; }
+    .muted { color: var(--muted); }
+    .badges, .nav { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+    .badge, .nav a { border-radius: 999px; padding: 7px 11px; font-size: .8rem; font-weight: 800; text-decoration: none; }
+    .badge.domain { color: var(--green); background: #e6fcf5; }
+    .badge.app { color: var(--blue); background: #e7efff; }
+    .badge.config { color: var(--orange); background: #fff4e6; }
+    .nav a { color: var(--blue); border: 1px solid #cdd9ff; background: #f7f9ff; }
+    .nav a:hover { background: var(--blue); color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 13px; margin: 22px 0; }
+    .info-card { padding: 17px; box-shadow: none; }
+    .info-card p { color: var(--muted); font-size: .9rem; }
+    .diagram-card { margin-top: 24px; overflow: hidden; scroll-margin-top: 18px; }
+    .diagram-head { padding: 22px 24px 14px; }
+    .diagram-head p { color: var(--muted); }
+    .diagram-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(360px, .9fr); }
+    .diagram-stage { min-width: 0; border-right: 1px solid var(--border); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 11px 14px; border-block: 1px solid var(--border); background: var(--surface-2); }
+    button { padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: var(--text); font-weight: 750; cursor: pointer; }
+    button:hover { border-color: var(--blue); color: var(--blue); }
+    button.primary { margin-left: auto; color: #fff; border-color: var(--blue); background: var(--blue); }
+    .zoom-label { min-width: 55px; color: var(--muted); text-align: center; font: .8rem var(--mono); }
+    .viewport {
+      height: min(75vh, 850px); min-height: 500px; overflow: auto; padding: 28px;
+      background: linear-gradient(rgba(49,94,251,.035) 1px, transparent 1px),
+                  linear-gradient(90deg, rgba(49,94,251,.035) 1px, transparent 1px), #fbfcff;
+      background-size: 24px 24px;
+    }
+    .mermaid { width: max-content; min-width: 100%; text-align: center; }
+    .mermaid:not([data-processed]) { color: transparent; }
+    .mermaid svg { max-width: none !important; height: auto; font-family: var(--sans) !important; }
+    .error { display: none; margin: 20px; padding: 14px; border-radius: 10px; color: #a03a0c; background: #fff4e6; }
+    .guide {
+      height: min(75vh, 850px); min-height: 500px; overflow: auto; padding: 22px;
+      background: linear-gradient(180deg, #fff, #fbfcff);
+    }
+    .guide > section + section { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
+    .guide h3 { font-size: 1rem; color: var(--blue); }
+    .guide-intro { color: var(--muted); font-size: .9rem; }
+    .legend { display: grid; gap: 8px; margin-top: 12px; }
+    .legend-row { display: grid; grid-template-columns: 86px 1fr; gap: 10px; align-items: start; font-size: .88rem; }
+    .legend-symbol { color: var(--purple); font: 800 .78rem var(--mono); }
+    .glossary { margin: 10px 0 0; }
+    .glossary dt {
+      margin-top: 11px; color: var(--text); font-weight: 850; line-height: 1.35;
+    }
+    .glossary dt code { color: var(--purple); font-size: .82rem; overflow-wrap: anywhere; }
+    .glossary dd { margin: 3px 0 0; color: var(--muted); font-size: .88rem; line-height: 1.55; }
+    .callout { margin-top: 13px; padding: 12px 13px; border-left: 4px solid var(--blue); border-radius: 8px; background: var(--surface-2); font-size: .88rem; }
+    .callout.warning { border-color: var(--orange); background: #fff4e6; }
+    .example-context { margin-top: 24px; padding: 24px; box-shadow: none; }
+    .example-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 16px; }
+    .example-box { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: #fbfcff; }
+    .example-box h3 { color: var(--blue); }
+    .example-box ul { margin: 8px 0 0; padding-left: 20px; }
+    .state-table { width: 100%; margin-top: 13px; border-collapse: collapse; font-size: .88rem; }
+    .state-table th, .state-table td { padding: 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .state-table th { background: var(--surface-2); }
+    .state-table code { color: var(--purple); font-size: .8rem; }
+    .numbered-flow { counter-reset: flow; display: grid; gap: 10px; margin-top: 12px; }
+    .flow-item { position: relative; padding: 12px 12px 12px 47px; border: 1px solid var(--border); border-radius: 12px; background: #fff; font-size: .9rem; }
+    .flow-item::before {
+      counter-increment: flow; content: counter(flow); position: absolute; left: 12px; top: 11px;
+      width: 25px; height: 25px; border-radius: 50%; color: #fff; background: var(--blue);
+      display: grid; place-items: center; font: 800 .78rem var(--mono);
+    }
+    .footer-note { margin-top: 25px; padding: 22px; box-shadow: none; }
+    .reading { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; }
+    .step { padding: 8px 10px; border-radius: 9px; color: var(--blue); background: var(--surface-2); font: 700 .82rem var(--mono); }
+    .arrow { color: var(--muted); font-weight: 900; }
+    @media (max-width: 1180px) {
+      .diagram-layout { grid-template-columns: 1fr; }
+      .diagram-stage { border-right: 0; }
+      .guide { height: auto; min-height: 0; border-top: 1px solid var(--border); }
+    }
+    @media (max-width: 980px) { .grid { grid-template-columns: repeat(2, 1fr); } .example-grid { grid-template-columns: 1fr; } button.primary { margin-left: 0; } }
+    @media (max-width: 620px) { .page { width: calc(100% - 16px); padding-top: 8px; } .hero { padding: 21px; } .grid { grid-template-columns: 1fr; } .viewport { min-height: 420px; padding: 12px; } }
+    @media print { .toolbar, .nav { display: none; } .diagram-layout { display: block; } .viewport, .guide { height: auto; overflow: visible; } .diagram-stage { border: 0; } .hero, .diagram-card { box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <div class="eyebrow">Agent STM · Schema v1 · Tài liệu có chú giải</div>
+      <h1>Kiến trúc STM, đọc từ sơ đồ đến luồng chạy</h1>
+      <p class="muted">Tên class và hàm được giữ nguyên như trong code; phần giải thích, nhãn quan hệ và ví dụ đều bằng tiếng Việt. Mỗi sơ đồ có bảng chú giải ngay bên cạnh.</p>
+      <nav class="nav" aria-label="Đi tới sơ đồ">
+        <a href="#domain">1. Domain aggregate</a>
+        <a href="#persistence">2. Application &amp; Redis</a>
+        <a href="#runtime">3. Config &amp; runtime</a>
+        <a href="#example">4. Ví dụ đặt vé máy bay</a>
+      </nav>
+      <div class="badges">
+        <span class="badge domain">Domain</span><span class="badge app">Application / Infrastructure</span>
+        <span class="badge config">Configuration / Bootstrap</span>
+      </div>
+    </header>
+
+    <section class="grid" aria-label="Tổng quan">
+      <article class="info-card"><h3>Domain</h3><p>Aggregate, base validation, enum và cardinality thật.</p></article>
+      <article class="info-card"><h3>Persistence</h3><p>Facade, interface, Redis CAS, serializer, observer và exception.</p></article>
+      <article class="info-card"><h3>Runtime</h3><p>STM settings, component factory, lifecycle và readiness.</p></article>
+    </section>
+
+    <section class="example-context" aria-labelledby="quick-read-title">
+      <h2 id="quick-read-title">Cách đọc tài liệu này</h2>
+      <div class="example-grid">
+        <div class="example-box">
+          <h3>Nhìn sơ đồ bên trái</h3>
+          <p class="muted">Hộp là class hoặc module; dòng bên trong là thuộc tính/hàm; mũi tên cho biết ai sở hữu, dùng hoặc triển khai ai. Các con số như <code>0..10</code> là số lượng phần tử được phép chứa.</p>
+        </div>
+        <div class="example-box">
+          <h3>Đọc chú giải bên phải</h3>
+          <p class="muted">Mỗi tên code có một mô tả ngắn “dùng để làm gì”. Thuật ngữ <strong>CAS</strong> trong tài liệu là optimistic locking: chỉ ghi khi revision trong Redis vẫn đúng với revision đã đọc.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="diagram-card" id="domain" data-diagram-card>
+      <div class="diagram-head"><h2>1. Domain Aggregate — STM đang nhớ những gì?</h2><p><code>ShortTermMemory</code> là “chiếc hộp gốc”; các object con mô tả hội thoại, công việc, tool, ràng buộc và dữ kiện tạm thời của đúng một session.</p></div>
+      <div class="diagram-layout">
+      <div class="diagram-stage">
+      <div class="toolbar"><button data-action="out">−</button><span class="zoom-label">100%</span><button data-action="in">＋</button><button data-action="fit">Vừa chiều rộng</button><button data-action="reset">Reset</button><button class="primary" data-action="fullscreen">Toàn màn hình</button></div>
+      <div class="error">Không render được sơ đồ. Hãy kiểm tra kết nối Internet và reload trang.</div>
+      <div class="viewport"><div class="mermaid">
+classDiagram
+    direction TB
+    class DomainModel {
+        &lt;&lt;abstract validation base&gt;&gt;
+        +extra: forbid
+        +validate_assignment: true
+        +strip_whitespace: true
+    }
+    class ShortTermMemory {
+        &lt;&lt;aggregate root&gt;&gt;
+        +Identifier session_id
+        +int schema_version = 1
+        +int revision
+        +str_or_none user_goal
+        +UtcDatetime last_updated_at
+    }
+    class RecentMessage { +Identifier message_id
+        +MessageRole role
+        +MessageType message_type
+        +str content }
+    class CurrentTask { +Identifier task_id
+        +str title
+        +UtcDatetime updated_at }
+    class TaskState { +Identifier_or_none task_id
+        +TaskStatus status
+        +list~StepText~ completed_steps
+        +list~StepText~ pending_steps }
+    class ToolState { +Identifier tool_call_id
+        +Identifier tool_name
+        +ToolStatus status
+        +UtcDatetime_or_none completed_at }
+    class ToolExecutionGroup { +Identifier execution_group_id
+        +list~Identifier~ tool_call_ids
+        +ToolExecutionGroupStatus status }
+    class Constraint { +Identifier constraint_id
+        +ConstraintScope scope
+        +ConstraintStatus status }
+    class TemporaryFact { +Identifier fact_id
+        +MemoryValue value
+        +FactValueType value_type
+        +FactStatus status }
+    class OpenQuestion { +Identifier question_id
+        +QuestionStatus status
+        +str_or_none answer }
+    class DecisionLogItem { +Identifier decision_id
+        +str decision }
+    class ConversationSummary { +Identifier summary_id
+        +str content
+        +SummaryStrategy strategy }
+
+    DomainModel &lt;|-- ShortTermMemory : kế thừa kiểm tra
+    DomainModel &lt;|-- RecentMessage : kế thừa kiểm tra
+    DomainModel &lt;|-- CurrentTask : kế thừa kiểm tra
+    DomainModel &lt;|-- TaskState : kế thừa kiểm tra
+    DomainModel &lt;|-- ToolState : kế thừa kiểm tra
+    DomainModel &lt;|-- ToolExecutionGroup : kế thừa kiểm tra
+    DomainModel &lt;|-- Constraint : kế thừa kiểm tra
+    DomainModel &lt;|-- TemporaryFact : kế thừa kiểm tra
+    DomainModel &lt;|-- OpenQuestion : kế thừa kiểm tra
+    DomainModel &lt;|-- DecisionLogItem : kế thừa kiểm tra
+    DomainModel &lt;|-- ConversationSummary : kế thừa kiểm tra
+    ShortTermMemory "1" *-- "0..10" RecentMessage : chứa recent_messages
+    ShortTermMemory "1" *-- "0..1" CurrentTask : chứa current_task
+    ShortTermMemory "1" *-- "1" TaskState : luôn có task_state
+    ShortTermMemory "1" *-- "0..5" ToolState : chứa tool_state
+    ShortTermMemory "1" *-- "0..5" ToolExecutionGroup : chứa nhóm tool
+    ShortTermMemory "1" *-- "0..20" Constraint : chứa constraints
+    ShortTermMemory "1" *-- "0..20" TemporaryFact : chứa facts tạm
+    ShortTermMemory "1" *-- "0..10" OpenQuestion : chứa câu hỏi mở
+    ShortTermMemory "1" *-- "0..10" DecisionLogItem : chứa quyết định
+    ShortTermMemory "1" *-- "0..1" ConversationSummary : chứa bản tóm tắt
+    TaskState --&gt; CurrentTask : cùng task_id
+    ToolExecutionGroup "0..1" --&gt; "0..10" ToolState : gom các tool_call_id
+
+    class MessageRole { &lt;&lt;enumeration&gt;&gt; }
+    class MessageType { &lt;&lt;enumeration&gt;&gt; }
+    class TaskStatus { &lt;&lt;enumeration&gt;&gt; }
+    class ToolStatus { &lt;&lt;enumeration&gt;&gt; }
+    class ToolExecutionGroupStatus { &lt;&lt;enumeration&gt;&gt; }
+    class FactValueType { &lt;&lt;enumeration&gt;&gt; }
+    class FactStatus { &lt;&lt;enumeration&gt;&gt; }
+    class ConstraintStatus { &lt;&lt;enumeration&gt;&gt; }
+    class ConstraintScope { &lt;&lt;enumeration&gt;&gt; }
+    class QuestionStatus { &lt;&lt;enumeration&gt;&gt; }
+    class SummaryStrategy { &lt;&lt;enumeration&gt;&gt; }
+    RecentMessage ..&gt; MessageRole : dùng enum vai trò
+    RecentMessage ..&gt; MessageType : dùng enum loại tin
+    TaskState ..&gt; TaskStatus : dùng enum trạng thái
+    ToolState ..&gt; ToolStatus : dùng enum trạng thái
+    ToolExecutionGroup ..&gt; ToolExecutionGroupStatus : dùng enum trạng thái
+    TemporaryFact ..&gt; FactValueType : khai báo kiểu giá trị
+    TemporaryFact ..&gt; FactStatus : dùng vòng đời fact
+    Constraint ..&gt; ConstraintStatus : dùng vòng đời ràng buộc
+    Constraint ..&gt; ConstraintScope : xác định phạm vi
+    OpenQuestion ..&gt; QuestionStatus : dùng trạng thái câu hỏi
+    ConversationSummary ..&gt; SummaryStrategy : dùng cách tóm tắt
+      </div></div>
+      </div>
+      <aside class="guide" aria-label="Chú giải Domain Aggregate">
+        <section>
+          <h3>Class dùng để làm gì?</h3>
+          <p class="guide-intro">Đọc từ aggregate root xuống các mảnh trạng thái mà nó sở hữu.</p>
+          <dl class="glossary">
+            <dt><code>DomainModel</code></dt><dd>Base Pydantic chung. Nó cấm field lạ, kiểm tra lại khi gán và tự bỏ khoảng trắng thừa; nhờ vậy dữ liệu sai bị chặn ngay tại biên domain.</dd>
+            <dt><code>ShortTermMemory</code></dt><dd>Aggregate root của một <code>session_id</code>. Nó gom toàn bộ STM, giữ <code>schema_version</code>, <code>revision</code> và kiểm tra tính nhất quán giữa các object con.</dd>
+            <dt><code>RecentMessage</code></dt><dd>Một tin nhắn user/assistant/tool gần đây. Validator bảo đảm <code>tool_call</code>, <code>tool_result</code>, role và <code>tool_call_id</code> khớp nhau.</dd>
+            <dt><code>CurrentTask</code></dt><dd>Công việc đang được agent xử lý, ví dụ “tìm chuyến bay SGN → DAD”.</dd>
+            <dt><code>TaskState</code></dt><dd>Tiến độ của task: trạng thái, bước đã xong, bước đang làm và bước còn lại.</dd>
+            <dt><code>ToolState</code></dt><dd>Nhật ký một lần gọi tool: input/output rút gọn, thành công/thất bại, thời gian, retry và dependency.</dd>
+            <dt><code>ToolExecutionGroup</code></dt><dd>Gom nhiều tool call chạy trong cùng một đợt; hữu ích khi agent tìm nhiều nguồn song song.</dd>
+            <dt><code>Constraint</code></dt><dd>Điều kiện bắt buộc phải tôn trọng, chẳng hạn “giá dưới 2 triệu”; có nguồn, độ ưu tiên, phạm vi và vòng đời.</dd>
+            <dt><code>TemporaryFact</code></dt><dd>Dữ kiện chỉ hữu ích trong session hiện tại, như sân bay đi <code>SGN</code> hoặc ngày bay; có kiểu dữ liệu và nguồn gốc rõ ràng.</dd>
+            <dt><code>OpenQuestion</code></dt><dd>Thông tin còn thiếu cần hỏi user, ví dụ “bay buổi sáng hay chiều?”.</dd>
+            <dt><code>DecisionLogItem</code></dt><dd>Ghi lại agent đã chọn gì và vì sao, giúp turn sau không suy luận lại từ đầu.</dd>
+            <dt><code>ConversationSummary</code></dt><dd>Bản tóm tắt hội thoại cũ khi không thể giữ toàn bộ message; chỉ có tối đa một bản đang dùng.</dd>
+            <dt><code>*Status / *Type / *Scope</code></dt><dd>Các enum giới hạn giá trị hợp lệ, tránh trạng thái tự do như <code>"almost_done"</code> lọt vào dữ liệu.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Các hàm kiểm tra quan trọng</h3>
+          <dl class="glossary">
+            <dt><code>ShortTermMemory.validate_current_task_consistency()</code></dt><dd>Buộc <code>current_task.task_id</code> và <code>task_state.task_id</code> đồng bộ; khi không có current task thì task state cũng không được giữ task ID.</dd>
+            <dt><code>validate_active_temporary_facts()</code></dt><dd>Không cho hai fact còn active cùng dùng một cặp <code>(key, related_task_id)</code>, tránh việc agent đọc hai “ngày bay” khác nhau cho cùng task.</dd>
+            <dt><code>validate_collection_identities()</code></dt><dd>Không cho trùng ID trong mỗi collection.</dd>
+            <dt><code>TaskState.validate_task_state()</code></dt><dd>Kiểm tra bộ trạng thái task và các bước không mâu thuẫn nhau.</dd>
+            <dt><code>ToolState / ToolExecutionGroup.validate_execution_state()</code></dt><dd>Ép timestamp và metadata hoàn thành phù hợp với trạng thái pending/running/success/failed.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Ký hiệu quan hệ</h3>
+          <div class="legend">
+            <div class="legend-row"><span class="legend-symbol">A &lt;|-- B</span><span>B kế thừa quy tắc kiểm tra từ A.</span></div>
+            <div class="legend-row"><span class="legend-symbol">A *-- B</span><span>A sở hữu B; B là một phần của aggregate A.</span></div>
+            <div class="legend-row"><span class="legend-symbol">A --&gt; B</span><span>A tham chiếu hoặc liên kết trực tiếp tới B.</span></div>
+            <div class="legend-row"><span class="legend-symbol">A ..&gt; B</span><span>A phụ thuộc vào kiểu/enum B nhưng không sở hữu B.</span></div>
+          </div>
+          <div class="callout"><strong>Ví dụ cardinality:</strong> <code>0..10 RecentMessage</code> nghĩa là một STM giữ từ 0 đến 10 tin nhắn gần nhất; item cũ bị bỏ khi thêm quá giới hạn.</div>
+        </section>
+      </aside>
+      </div>
+    </section>
+
+    <section class="diagram-card" id="persistence" data-diagram-card>
+      <div class="diagram-head"><h2>2. Application &amp; Redis — đọc, cập nhật và lưu STM</h2><p><code>MemoryManager</code> cung cấp API nghiệp vụ; repository che giấu Redis; serializer, observer và exception xử lý các mối quan tâm hạ tầng.</p></div>
+      <div class="diagram-layout">
+      <div class="diagram-stage">
+      <div class="toolbar"><button data-action="out">−</button><span class="zoom-label">100%</span><button data-action="in">＋</button><button data-action="fit">Vừa chiều rộng</button><button data-action="reset">Reset</button><button class="primary" data-action="fullscreen">Toàn màn hình</button></div>
+      <div class="error">Không render được sơ đồ. Hãy kiểm tra kết nối Internet và reload trang.</div>
+      <div class="viewport"><div class="mermaid">
+classDiagram
+    direction LR
+    class UnsetType { &lt;&lt;private sentinel&gt;&gt; }
+    class MemoryManager {
+        &lt;&lt;async facade&gt;&gt;
+        -MemoryRepository repository
+        +initialize(session_id) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory) ShortTermMemory
+        +pre_reasoning_update(...) ShortTermMemory
+        +post_reasoning_update(...) ShortTermMemory
+        +reset(session_id) ShortTermMemory
+        +delete(session_id) None
+    }
+    class MemoryRepository {
+        &lt;&lt;async interface&gt;&gt;
+        +create(memory) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory, expected_revision) ShortTermMemory
+        +delete(session_id, expected_revision) None
+    }
+    class RedisMemoryRepository {
+        &lt;&lt;async adapter&gt;&gt;
+        -Redis redis
+        -str key_prefix
+        -int ttl_seconds
+        -int max_payload_bytes
+        -int read_retry_attempts
+        -float retry_base_delay_seconds
+        -float retry_max_delay_seconds
+        -JsonMemorySerializer serializer
+        -RepositoryOperationObserver observer
+        +create(memory) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory, expected_revision) ShortTermMemory
+        +delete(session_id, expected_revision) None
+    }
+    class JsonMemorySerializer { +serialize(memory) str
+        +deserialize(str_or_bytes payload) ShortTermMemory }
+    class RepositoryOperationEvent { +str backend
+        +str operation
+        +OperationOutcome outcome
+        +float duration_seconds
+        +int attempt
+        +OperationPhase phase }
+    class RepositoryOperationObserver { &lt;&lt;interface&gt;&gt;
+        +record(event) None }
+    class NoOpRepositoryOperationObserver { +record(event) None }
+    class LoggingRepositoryOperationObserver { -Logger logger
+        +record(event) None }
+    class Redis { &lt;&lt;external database&gt;&gt; }
+    MemoryManager --&gt; MemoryRepository : gọi qua interface
+    MemoryManager ..&gt; UnsetType : phân biệt bỏ qua và gán None
+    MemoryManager ..&gt; ShortTermMemory : tạo và kiểm tra lại
+    MemoryRepository &lt;|.. RedisMemoryRepository : triển khai interface
+    RedisMemoryRepository --&gt; Redis : tạo atomic và Lua CAS
+    RedisMemoryRepository --&gt; JsonMemorySerializer : đổi object và JSON
+    RedisMemoryRepository --&gt; RepositoryOperationObserver : phát sự kiện
+    RepositoryOperationObserver &lt;|.. NoOpRepositoryOperationObserver : triển khai im lặng
+    RepositoryOperationObserver &lt;|.. LoggingRepositoryOperationObserver : triển khai ghi log
+    RepositoryOperationObserver ..&gt; RepositoryOperationEvent : nhận sự kiện
+
+    class STMError { &lt;&lt;base exception&gt;&gt; }
+    class MemoryNotFoundError
+    class MemoryAlreadyExistsError
+    class MemoryConflictError
+    class MemoryPersistenceError
+    class MemoryPayloadTooLargeError
+    STMError &lt;|-- MemoryNotFoundError
+    STMError &lt;|-- MemoryAlreadyExistsError
+    STMError &lt;|-- MemoryConflictError
+    STMError &lt;|-- MemoryPersistenceError
+    STMError &lt;|-- MemoryPayloadTooLargeError
+    RedisMemoryRepository ..&gt; STMError : ném lỗi ổn định
+      </div></div>
+      </div>
+      <aside class="guide" aria-label="Chú giải Application và Redis">
+        <section>
+          <h3>Class và vai trò</h3>
+          <dl class="glossary">
+            <dt><code>MemoryManager</code></dt><dd>Facade async mà tầng orchestration gọi. Nó tải aggregate, trộn update theo ID, giới hạn số item, validate toàn bộ STM rồi mới yêu cầu repository lưu.</dd>
+            <dt><code>_UnsetType / UNSET</code></dt><dd>Sentinel nội bộ: “caller không truyền field này” khác với “caller chủ động truyền <code>None</code> để xóa field”.</dd>
+            <dt><code>MemoryRepository</code></dt><dd>Hợp đồng persistence độc lập backend. Application chỉ biết interface này nên có thể thay Redis bằng adapter khác.</dd>
+            <dt><code>RedisMemoryRepository</code></dt><dd>Adapter thật: tạo key, TTL, retry khi đọc, giới hạn payload và dùng Lua CAS để chống ghi đè dữ liệu mới hơn.</dd>
+            <dt><code>JsonMemorySerializer</code></dt><dd>Biến <code>ShortTermMemory</code> thành JSON và ngược lại; khi đọc bắt buộc payload có đúng schema version hiện tại rồi mới domain validation.</dd>
+            <dt><code>RepositoryOperationEvent</code></dt><dd>Dữ liệu telemetry của một operation: backend, thao tác, kết quả, phase, attempt và thời gian.</dd>
+            <dt><code>RepositoryOperationObserver</code></dt><dd>Điểm cắm observability. Bản <code>NoOp...</code> bỏ qua sự kiện; <code>Logging...</code> ghi structured log.</dd>
+            <dt><code>STMError</code> và lớp con</dt><dd>Nhóm lỗi ổn định cho caller: không tìm thấy, đã tồn tại, conflict revision, lỗi backend và payload quá lớn.</dd>
+          </dl>
+          <div class="callout"><strong>Ranh giới observability:</strong> STM sở hữu event và observer contract vì nó hiểu semantics của repository. Agent Platform tương lai sở hữu sampling, credential, exporter và global telemetry configuration, rồi inject observer implementation vào <code>factory.create(config, observer=...)</code>.</div>
+        </section>
+        <section>
+          <h3>Hàm của <code>MemoryManager</code></h3>
+          <dl class="glossary">
+            <dt><code>initialize(session_id)</code></dt><dd>Tạo STM mặc định revision 0 cho session mới; thất bại nếu key đã tồn tại.</dd>
+            <dt><code>load(session_id)</code></dt><dd>Đọc STM hiện tại qua repository; JSON thiếu, cũ hoặc mới hơn schema hiện tại đều bị từ chối trước domain validation.</dd>
+            <dt><code>save(memory)</code></dt><dd>Validate lại aggregate đầy đủ, cập nhật <code>last_updated_at</code> và lưu bằng revision hiện có.</dd>
+            <dt><code>pre_reasoning_update(...)</code></dt><dd>Chạy trước khi Agent/LLM suy luận: thêm user message, goal, task, constraint, fact và câu hỏi còn mở.</dd>
+            <dt><code>post_reasoning_update(...)</code></dt><dd>Chạy sau suy luận/tool: thêm assistant message, tiến độ, tool state/group, quyết định và summary.</dd>
+            <dt><code>reset(session_id)</code></dt><dd>Thay nội dung session bằng STM mặc định nhưng vẫn ghi theo optimistic locking.</dd>
+            <dt><code>delete(session_id)</code></dt><dd>Đọc revision hiện tại rồi xóa đúng phiên bản đó; tránh xóa nhầm một bản vừa được tiến trình khác cập nhật.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Hàm persistence và helper</h3>
+          <dl class="glossary">
+            <dt><code>repository.create(memory)</code></dt><dd>Ghi key mới theo kiểu atomic “chỉ khi chưa tồn tại”, revision phải là 0.</dd>
+            <dt><code>repository.load(session_id)</code></dt><dd>GET JSON, retry lỗi đọc tạm thời, deserialize rồi trả aggregate.</dd>
+            <dt><code>repository.save(memory, expected_revision)</code></dt><dd>Lua script so revision trong Redis với <code>expected_revision</code>; đúng thì tăng đúng 1 và refresh TTL, sai thì ném <code>MemoryConflictError</code>.</dd>
+            <dt><code>repository.delete(session_id, expected_revision)</code></dt><dd>Chỉ xóa nếu revision vẫn khớp.</dd>
+            <dt><code>serialize / deserialize</code></dt><dd>Mã hóa JSON chặt chẽ; từ chối duplicate key, số NaN/Infinity và payload không hợp lệ.</dd>
+            <dt><code>observer.record(event)</code></dt><dd>Ghi nhận kết quả operation mà không thay đổi kết quả nghiệp vụ.</dd>
+            <dt><code>_merge_bounded(...)</code></dt><dd>Upsert item theo stable ID, đưa item mới/cập nhật về cuối và chỉ giữ tối đa giới hạn domain.</dd>
+            <dt><code>_validated_update(...)</code></dt><dd>Tạo một aggregate mới từ dữ liệu cũ + update rồi chạy lại toàn bộ validator.</dd>
+          </dl>
+          <div class="callout warning"><strong>Điểm dễ nhầm:</strong> <code>MemoryManager</code> không gọi LLM và không tự chạy tool. Nó chỉ quản lý trạng thái trước/sau các bước đó.</div>
+        </section>
+      </aside>
+      </div>
+    </section>
+
+    <section class="diagram-card" id="runtime" data-diagram-card>
+      <div class="diagram-head"><h2>3. Config &amp; Runtime — component STM được dựng và kiểm tra ra sao?</h2><p>Environment standalone hoặc Agent Platform cung cấp settings bất biến; bootstrap nối các implementation của STM; container cung cấp API, readiness và quản lý vòng đời kết nối Redis.</p></div>
+      <div class="diagram-layout">
+      <div class="diagram-stage">
+      <div class="toolbar"><button data-action="out">−</button><span class="zoom-label">100%</span><button data-action="in">＋</button><button data-action="fit">Vừa chiều rộng</button><button data-action="reset">Reset</button><button class="primary" data-action="fullscreen">Toàn màn hình</button></div>
+      <div class="error">Không render được sơ đồ. Hãy kiểm tra kết nối Internet và reload trang.</div>
+      <div class="viewport"><div class="mermaid">
+classDiagram
+    direction TB
+    class EnvironmentRedisSTMBackendConfigLoader { -Mapping environment
+        +load() RedisSTMBackendConfig }
+    class BaseSTMBackendConfig { &lt;&lt;abstract&gt;&gt;
+        +provider str }
+    class RedisSTMBackendConfig { +RedisConnectionSettings connection
+        +RedisRepositorySettings repository
+        +DeploymentEnvironment environment }
+    class RedisConnectionSettings { +str host
+        +int port
+        +str_or_none username
+        -str_or_none password
+        +bool ssl
+        +float connect_timeout_seconds
+        +float socket_timeout_seconds
+        +int max_connections
+        +bool uses_tls
+        +client_options() dict }
+    class RedisRepositorySettings { +str key_prefix
+        +int ttl_seconds
+        +int max_payload_bytes
+        +int read_retry_attempts
+        +float retry_base_delay_seconds
+        +float retry_max_delay_seconds }
+    class STMFactory { -dict registry
+        +register(provider, config_class, creator_func) None
+        +create(config, observer) STMContainer }
+    class RedisBackendModule { &lt;&lt;module functions&gt;&gt;
+        +register_redis_backend(factory) None
+        +create_redis_backend(config, observer) STMBackendRuntime }
+    class STMBackendRuntime { +MemoryRepository repository
+        +HealthCheck health_check
+        +tuple shutdown_hooks }
+    class STMContainer { +MemoryManager memory_manager
+        -HealthCheck health_check
+        -list~AsyncShutdownHook~ shutdown_hooks
+        +health_check() HealthCheck
+        +close() None }
+    class AsyncShutdownHook { &lt;&lt;callable&gt;&gt;
+        +call() None }
+    class STMHealthCheck { -HealthCheck dependency_check
+        +check() HealthCheckResult }
+    class HealthCheck { &lt;&lt;protocol&gt;&gt;
+        +check() HealthCheckResult }
+    class RedisHealthCheck { -Redis redis
+        -str key_prefix
+        +check() HealthCheckResult }
+    class HealthCheckResult { +str name
+        +bool healthy
+        +float latency_seconds
+        +str_or_none detail }
+    class Redis { &lt;&lt;external resource&gt;&gt; }
+    BaseSTMBackendConfig &lt;|-- RedisSTMBackendConfig
+    EnvironmentRedisSTMBackendConfigLoader --&gt; RedisSTMBackendConfig : tạo config standalone
+    RedisSTMBackendConfig *-- RedisConnectionSettings : chứa cấu hình kết nối
+    RedisSTMBackendConfig *-- RedisRepositorySettings : chứa chính sách lưu trữ
+    RedisBackendModule ..&gt; STMFactory : đăng ký Redis
+    RedisBackendModule ..&gt; RedisSTMBackendConfig : nhận config
+    RedisBackendModule ..&gt; RedisMemoryRepository : tạo adapter
+    RedisBackendModule ..&gt; RedisHealthCheck : tạo backend check
+    RedisBackendModule --&gt; STMBackendRuntime : trả runtime bundle
+    STMFactory ..&gt; BaseSTMBackendConfig : nhận config
+    STMFactory --&gt; STMBackendRuntime : await creator
+    STMFactory ..&gt; STMContainer : dựng container
+    STMFactory ..&gt; STMHealthCheck : bọc thành check cấp STM
+    STMContainer --&gt; MemoryManager : công khai facade
+    STMContainer --&gt; HealthCheck : xuất component check
+    STMContainer o-- AsyncShutdownHook : sở hữu shutdown hook
+    STMBackendRuntime o-- AsyncShutdownHook : cung cấp hook
+    HealthCheck &lt;|.. STMHealthCheck : triển khai check cấp component
+    HealthCheck &lt;|.. RedisHealthCheck : triển khai kiểm tra Redis
+    STMHealthCheck --&gt; HealthCheck : bọc backend check
+    RedisHealthCheck --&gt; Redis : thử PING GET SET EVAL
+    STMHealthCheck --&gt; HealthCheckResult : trả kết quả tên stm
+      </div></div>
+      </div>
+      <aside class="guide" aria-label="Chú giải Configuration và Runtime">
+        <section>
+          <h3>Class và vai trò</h3>
+          <dl class="glossary">
+            <dt><code>BaseSTMBackendConfig</code></dt><dd>Contract trung lập backend mà factory lõi chấp nhận; chỉ yêu cầu provider ID.</dd>
+            <dt><code>EnvironmentRedisSTMBackendConfigLoader</code></dt><dd>Adapter standalone đọc biến môi trường và tạo <code>RedisSTMBackendConfig</code>. Agent Platform có thể tạo config này từ Vault/Kubernetes thay vì dùng loader.</dd>
+            <dt><code>RedisSTMBackendConfig</code></dt><dd>Snapshot bất biến chỉ thuộc Redis plugin; chứa connection, repository policy và safety rule TLS.</dd>
+            <dt><code>RedisConnectionSettings</code></dt><dd>Thông tin host/port, username/password, TLS, timeout và connection pool.</dd>
+            <dt><code>RedisRepositorySettings</code></dt><dd>Chính sách của adapter: prefix key, TTL, kích thước JSON tối đa và retry/backoff.</dd>
+            <dt><code>STMFactory</code></dt><dd>Registry theo instance, tra creator bằng <code>config.provider</code>; không import Redis và không chứa nhánh <code>if/elif</code> theo database.</dd>
+            <dt><code>STMBackendRuntime</code></dt><dd>Bundle trung lập gồm repository, backend health check và các shutdown hook do creator trả về.</dd>
+            <dt><code>STMContainer</code></dt><dd>Kết quả sau khi dựng component STM. Nó công khai <code>memory_manager</code>, xuất một <code>health_check</code> và sở hữu các resource STM phải đóng.</dd>
+            <dt><code>STMHealthCheck</code></dt><dd>Bọc probe backend thành đúng một kết quả cấp component có <code>name="stm"</code>. Nó không tổng hợp health của LLM hay Tool Runtime.</dd>
+            <dt><code>RedisHealthCheck</code></dt><dd>Không chỉ PING: nó thử GET/SET/EVAL trên probe key để xác nhận Redis có đủ capability mà repository cần, rồi dọn key.</dd>
+            <dt><code>HealthCheckResult</code></dt><dd>Kết quả credential-safe của một dependency hoặc component: tên, healthy, latency và detail rút gọn.</dd>
+            <dt><code>AsyncShutdownHook</code></dt><dd>Callback đóng resource. Redis đăng ký <code>redis.aclose</code>; backend khác có thể đăng ký hàm đóng pool riêng.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Hàm cấu hình và bootstrap</h3>
+          <dl class="glossary">
+            <dt><code>EnvironmentRedisSTMBackendConfigLoader.load()</code></dt><dd>Đọc environment một lần và trả Redis config đã validate.</dd>
+            <dt><code>RedisConnectionSettings.uses_tls</code></dt><dd>Property cho biết kết nối dùng TLS dựa trên cờ <code>ssl</code>.</dd>
+            <dt><code>client_options()</code></dt><dd>Chuyển settings thành dict option đúng định dạng cho <code>redis-py</code>, không log lộ password/URL.</dd>
+            <dt><code>register_redis_backend(factory)</code></dt><dd>Đăng ký cặp Redis config class + async creator vào đúng factory mà host sở hữu.</dd>
+            <dt><code>STMFactory.create(config)</code></dt><dd>Tra registry, await backend creator rồi tạo manager, health wrapper và container.</dd>
+            <dt><code>create_redis_backend(config, observer)</code></dt><dd>Tạo Redis client, repository, health probe và trả <code>STMBackendRuntime</code>.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Hàm vòng đời và health</h3>
+          <dl class="glossary">
+            <dt><code>STMContainer.health_check</code></dt><dd>Xuất check cấp STM để standalone caller hoặc Agent Platform gọi; từ chối truy cập nếu container đã bắt đầu đóng.</dd>
+            <dt><code>STMContainer.close()</code></dt><dd>Gọi shutdown hook theo thứ tự ngược; giữ lại hook lỗi để có thể thử lại và gom nhiều lỗi bằng <code>ExceptionGroup</code>.</dd>
+            <dt><code>STMHealthCheck.check()</code></dt><dd>Gọi backend probe, che chi tiết implementation và trả một kết quả tên <code>stm</code>; exception bất ngờ được đổi thành detail chỉ chứa loại lỗi.</dd>
+            <dt><code>RedisHealthCheck.check()</code></dt><dd>Trả kết quả healthy/latency/detail thay vì để lỗi vận hành văng ra ngoài.</dd>
+          </dl>
+          <div class="callout"><strong>Quan hệ “sở hữu”:</strong> Redis creator tạo client và đưa <code>redis.aclose</code> vào runtime bundle; container chịu trách nhiệm gọi hook này.</div>
+          <div class="callout"><strong>Ranh giới Platform:</strong> Agent Platform sở hữu factory instance, đăng ký các backend được bật và chọn config. STM container chỉ xuất một check tên <code>stm</code>; global health aggregator sẽ gom check của STM, LLM, Tool Runtime và Workflow.</div>
+        </section>
+      </aside>
+      </div>
+    </section>
+
+    <section class="diagram-card" id="example" data-diagram-card>
+      <div class="diagram-head">
+        <h2>4. Ví dụ xuyên suốt — Agent hỗ trợ đặt vé máy bay</h2>
+        <p>User yêu cầu: “Tìm vé SGN → DAD sáng 10/08/2026, dưới 2 triệu, không hành lý ký gửi.” Sơ đồ dưới đây theo dấu một session từ lúc tạo đến khi lưu kết quả suy luận.</p>
+      </div>
+      <div class="diagram-layout">
+      <div class="diagram-stage">
+        <div class="toolbar"><button data-action="out">−</button><span class="zoom-label">100%</span><button data-action="in">＋</button><button data-action="fit">Vừa chiều rộng</button><button data-action="reset">Reset</button><button class="primary" data-action="fullscreen">Toàn màn hình</button></div>
+        <div class="error">Không render được sơ đồ. Hãy kiểm tra kết nối Internet và reload trang.</div>
+        <div class="viewport"><div class="mermaid">
+sequenceDiagram
+    autonumber
+    actor User as Người dùng
+    participant Agent as Agent orchestration / LLM
+    participant Container as STMContainer
+    participant Manager as MemoryManager
+    participant Repo as RedisMemoryRepository
+    participant Redis as Redis
+    participant Tool as Tool tìm chuyến bay
+
+    Note over Agent,Redis: Khởi động component STM
+    Agent-&gt;&gt;Container: health_check.check()
+    Container-&gt;&gt;Redis: STM check bọc probe PING / GET / SET / EVAL
+    Redis--&gt;&gt;Container: HealthCheckResult(name = stm, healthy = true)
+
+    Note over User,Redis: Tạo session mới
+    User-&gt;&gt;Agent: Yêu cầu tìm vé + điều kiện
+    Agent-&gt;&gt;Manager: initialize("ses-flight-001")
+    Manager-&gt;&gt;Repo: create(STM revision 0)
+    Repo-&gt;&gt;Redis: SET NX + TTL
+    Redis--&gt;&gt;Repo: tạo key thành công
+    Repo--&gt;&gt;Manager: STM revision 0
+    Manager--&gt;&gt;Agent: session đã sẵn sàng
+
+    Note over Agent,Redis: Ghi input trước khi suy luận
+    Agent-&gt;&gt;Manager: pre_reasoning_update(message, goal, task, facts, constraints)
+    Manager-&gt;&gt;Repo: load(session_id)
+    Repo-&gt;&gt;Redis: GET key
+    Redis--&gt;&gt;Manager: STM revision 0
+    Manager-&gt;&gt;Manager: merge bounded + validate aggregate
+    Manager-&gt;&gt;Repo: save(expected_revision = 0)
+    Repo-&gt;&gt;Redis: Lua CAS, tăng revision và refresh TTL
+    Redis--&gt;&gt;Repo: CAS thành công, revision 1
+    Repo--&gt;&gt;Manager: STM revision 1
+    Manager--&gt;&gt;Agent: input đã được lưu
+
+    Note over Agent,Tool: Suy luận và gọi tool nằm ngoài STM
+    Agent-&gt;&gt;Tool: search(SGN, DAD, 10-08, morning)
+    Tool--&gt;&gt;Agent: danh sách chuyến bay
+
+    Note over Agent,Redis: Ghi output sau khi suy luận
+    Agent-&gt;&gt;Manager: post_reasoning_update(assistant_message, tool_state, decision)
+    Manager-&gt;&gt;Repo: load() rồi save(expected_revision = 1)
+    Repo-&gt;&gt;Redis: Lua CAS, tăng revision 1 → 2
+    Redis--&gt;&gt;Repo: CAS thành công, revision 2
+    Repo--&gt;&gt;Manager: STM revision 2
+    Manager--&gt;&gt;Agent: output đã được lưu
+    Agent--&gt;&gt;User: Trả các phương án phù hợp
+        </div></div>
+      </div>
+      <aside class="guide" aria-label="Giải thích ví dụ đặt vé máy bay">
+        <section>
+          <h3>Luồng chạy từng bước</h3>
+          <div class="numbered-flow">
+            <div class="flow-item"><strong>Bootstrap và health.</strong> Settings dựng Redis client/repository/manager. <code>health_check.check()</code> xác nhận STM đủ khả năng phục vụ; Agent Platform tương lai tổng hợp kết quả này với các component khác.</div>
+            <div class="flow-item"><strong>Tạo session.</strong> <code>initialize()</code> tạo aggregate rỗng, rồi <code>create()</code> ghi atomic với revision 0 và TTL.</div>
+            <div class="flow-item"><strong>Ghi trước suy luận.</strong> User message, goal, task, hai sân bay, ngày bay và ngân sách được merge vào STM. Save thành công nâng revision lên 1.</div>
+            <div class="flow-item"><strong>Agent suy luận và gọi tool.</strong> Đây là code ở ngoài component STM. STM chỉ cung cấp context đầu vào và nhận state đầu ra.</div>
+            <div class="flow-item"><strong>Ghi sau suy luận.</strong> Assistant message, kết quả tool, tiến độ task và quyết định được validate rồi CAS-save, nâng revision lên 2.</div>
+            <div class="flow-item"><strong>Turn tiếp theo.</strong> <code>load()</code> trả revision 2, nên Agent nhớ yêu cầu cũ mà user không cần nhắc lại.</div>
+          </div>
+        </section>
+        <section>
+          <h3>Object cụ thể được tạo</h3>
+          <dl class="glossary">
+            <dt><code>ShortTermMemory</code></dt><dd><code>session_id="ses-flight-001"</code>, <code>user_goal="Tìm vé phù hợp"</code>.</dd>
+            <dt><code>CurrentTask</code></dt><dd><code>task_id="task-book-flight"</code>, title “Tìm chuyến bay SGN → DAD”.</dd>
+            <dt><code>Constraint</code></dt><dd>“Giá tối đa 2.000.000đ” và “không hành lý ký gửi”, nguồn <code>user</code>, trạng thái active.</dd>
+            <dt><code>TemporaryFact</code></dt><dd><code>origin=SGN</code>, <code>destination=DAD</code>, <code>departure_date=2026-08-10</code>, khung giờ buổi sáng.</dd>
+            <dt><code>ToolState</code></dt><dd><code>tool_call_id="flight-search-01"</code>, tool <code>flight_search</code>, trạng thái success và output summary ngắn.</dd>
+            <dt><code>DecisionLogItem</code></dt><dd>“Chỉ trình bày chuyến dưới ngân sách”; reason là constraint do user cung cấp.</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Revision chống mất dữ liệu</h3>
+          <table class="state-table">
+            <thead><tr><th>Thời điểm</th><th>Revision</th><th>Ý nghĩa</th></tr></thead>
+            <tbody>
+              <tr><td>Sau <code>initialize()</code></td><td>0</td><td>Session vừa được tạo.</td></tr>
+              <tr><td>Sau <code>pre_reasoning_update()</code></td><td>1</td><td>Input và context đã bền vững.</td></tr>
+              <tr><td>Sau <code>post_reasoning_update()</code></td><td>2</td><td>Output, tool state và quyết định đã lưu.</td></tr>
+            </tbody>
+          </table>
+          <div class="callout warning">Nếu một worker khác đã ghi revision 2 trong lúc worker hiện tại vẫn cố save với <code>expected_revision=1</code>, Lua CAS từ chối và repository ném <code>MemoryConflictError</code>. Dữ liệu mới hơn không bị ghi đè.</div>
+        </section>
+      </aside>
+      </div>
+    </section>
+
+    <section class="footer-note">
+      <h2>Thứ tự đọc đề xuất</h2>
+      <div class="reading"><span class="step">Ví dụ xuyên suốt</span><span class="arrow">→</span><span class="step">Domain aggregate</span><span class="arrow">→</span><span class="step">Application &amp; Redis</span><span class="arrow">→</span><span class="step">Config &amp; runtime</span></div>
+      <p class="muted">Các constrained type alias như <code>Identifier</code>, <code>UtcDatetime</code>, <code>MemoryValue</code> không phải class. <code>STMFactory</code> là registry runtime; <code>RedisBackendModule</code> biểu diễn các function trong <code>infrastructure/redis/backend.py</code>.</p>
+      <p>File HTML này phản ánh runtime hiện tại. File Markdown gốc được giữ nguyên theo yêu cầu và có thể còn mô tả migration cũ.</p>
+    </section>
+  </main>
+
+  <script type="module">
+    const cards = [...document.querySelectorAll("[data-diagram-card]")];
+    try {
+      const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        theme: "base",
+        themeVariables: {
+          fontFamily: "Inter, system-ui, sans-serif",
+          primaryColor: "#edf3ff",
+          primaryTextColor: "#172033",
+          primaryBorderColor: "#315efb",
+          lineColor: "#637087",
+          secondaryColor: "#e6fcf5",
+          tertiaryColor: "#f3f0ff"
+        },
+        class: { useMaxWidth: false },
+        flowchart: { useMaxWidth: false }
+      });
+      const diagrams = cards.map(card => card.querySelector(".mermaid"));
+      // Render each source with its own stable SVG id to prevent cross-panel IDs.
+      for (const [index, diagram] of diagrams.entries()) {
+        const source = diagram.textContent.trim();
+        const { svg, bindFunctions } = await mermaid.render(
+          `stm-architecture-${index + 1}`,
+          source
+        );
+        diagram.innerHTML = svg;
+        diagram.dataset.processed = "true";
+        bindFunctions?.(diagram);
+      }
+
+      for (const card of cards) {
+        const diagram = card.querySelector(".mermaid");
+        const viewport = card.querySelector(".viewport");
+        const label = card.querySelector(".zoom-label");
+        const svg = diagram.querySelector("svg");
+        const viewBox = svg?.viewBox?.baseVal;
+        const naturalWidth = viewBox?.width || svg?.getBoundingClientRect().width || 1200;
+        const naturalHeight = viewBox?.height || svg?.getBoundingClientRect().height || 800;
+        let zoom = 1;
+
+        const applyZoom = next => {
+          zoom = Math.min(2.5, Math.max(.25, next));
+          svg.style.width = `${naturalWidth * zoom}px`;
+          svg.style.height = `${naturalHeight * zoom}px`;
+          label.textContent = `${Math.round(zoom * 100)}%`;
+        };
+        const resetScroll = () => viewport.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+        card.querySelector('[data-action="in"]').addEventListener("click", () => applyZoom(zoom + .15));
+        card.querySelector('[data-action="out"]').addEventListener("click", () => applyZoom(zoom - .15));
+        card.querySelector('[data-action="reset"]').addEventListener("click", () => { applyZoom(1); resetScroll(); });
+        card.querySelector('[data-action="fit"]').addEventListener("click", () => { applyZoom((viewport.clientWidth - 56) / naturalWidth); resetScroll(); });
+        card.querySelector('[data-action="fullscreen"]').addEventListener("click", async () => {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await card.requestFullscreen();
+        });
+        applyZoom(1);
+      }
+    } catch (error) {
+      for (const card of cards) {
+        card.querySelector(".mermaid").style.display = "none";
+        card.querySelector(".error").style.display = "block";
+      }
+      console.error("Mermaid render failed", error);
+    }
+  </script>
+</body>
+</html>

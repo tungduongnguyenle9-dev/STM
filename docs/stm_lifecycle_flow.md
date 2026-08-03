@@ -182,6 +182,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── schema_version: 1
 ├── revision: 0
 ├── user_goal: None
 ├── current_task: None
@@ -253,6 +254,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── schema_version: 1
 ├── revision: 2
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │
@@ -454,6 +456,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── schema_version: 1
 ├── revision: 3
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │
@@ -540,6 +543,7 @@ Plaintext
 ```
 ShortTermMemory
 ├── session_id: "session_japan_2026"
+├── schema_version: 1
 ├── revision: 4
 ├── user_goal: "Plan a 6-day Japan trip from Hanoi for 2 people in mid-April 2026 with budget constraints"
 │

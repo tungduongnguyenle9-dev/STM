@@ -1,22 +1,23 @@
 """Domain model for an important session decision."""
 
-from datetime import datetime
+from pydantic import Field
 
-from pydantic import BaseModel, Field
+from .base import DomainModel
+from .types import Identifier, UtcDatetime
 
 
-class DecisionLogItem(BaseModel):
+class DecisionLogItem(DomainModel):
     """An important decision made within the current session or task."""
 
-    decision_id: str
+    decision_id: Identifier
 
-    decision: str = Field(max_length=1000)
-    reason: str | None = Field(default=None, max_length=1000)
+    decision: str = Field(min_length=1, max_length=1000)
+    reason: str | None = Field(default=None, min_length=1, max_length=1000)
 
-    source_message_id: str | None = None
-    source_tool_call_id: str | None = None
-    source_question_id: str | None = None
+    source_message_id: Identifier | None = None
+    source_tool_call_id: Identifier | None = None
+    source_question_id: Identifier | None = None
 
-    related_task_id: str | None = None
+    related_task_id: Identifier | None = None
 
-    created_at: datetime
+    created_at: UtcDatetime

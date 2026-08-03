@@ -62,15 +62,33 @@ class DependencyBoundaryTests(unittest.TestCase):
                     f"{path} imports concrete infrastructure: {imports}",
                 )
 
-    def test_redis_client_is_constructed_only_in_composition_root(self) -> None:
-        factory = PACKAGE_ROOT / "bootstrap" / "factory.py"
+    def test_redis_client_is_constructed_only_in_redis_backend(self) -> None:
+        backend = PACKAGE_ROOT / "infrastructure" / "redis" / "backend.py"
         for path in PACKAGE_ROOT.rglob("*.py"):
-            if path == factory:
-                continue
             with self.subTest(path=path.relative_to(PACKAGE_ROOT)):
                 source = path.read_text(encoding="utf-8")
                 self.assertNotIn("Redis.from_url(", source)
-                self.assertNotIn("Redis(**", source)
+                if path != backend:
+                    self.assertNotIn("Redis(**", source)
+
+    def test_core_factory_has_no_concrete_backend_dependency(self) -> None:
+        factory = PACKAGE_ROOT / "bootstrap" / "factory.py"
+        imports = imported_modules(factory)
+        self.assertFalse(
+            any(
+                module == "redis" or module.startswith("agent_stm.infrastructure")
+                for module in imports
+            ),
+            f"Core factory imports a concrete backend: {imports}",
+        )
+
+    def test_top_level_package_does_not_import_redis_plugin(self) -> None:
+        package_init = PACKAGE_ROOT / "__init__.py"
+        imports = imported_modules(package_init)
+        self.assertFalse(
+            any(module.startswith("agent_stm.infrastructure") for module in imports),
+            f"Top-level package imports concrete infrastructure: {imports}",
+        )
 
     def test_repository_interface_does_not_expose_redis(self) -> None:
         interface = PACKAGE_ROOT / "application" / "interfaces" / "memory_repository.py"

@@ -1,17 +1,7 @@
-"""Typed application configuration and providers."""
+"""Backend-neutral configuration contracts."""
 
-from .contracts import SettingsProvider
-from .environment import EnvironmentSettingsProvider
-from .models import (
-    ApplicationSettings,
-    RedisConnectionSettings,
-    ShortTermMemorySettings,
-)
+from .base import BaseSTMBackendConfig
 
 __all__ = [
-    "ApplicationSettings",
-    "EnvironmentSettingsProvider",
-    "RedisConnectionSettings",
-    "SettingsProvider",
-    "ShortTermMemorySettings",
+    "BaseSTMBackendConfig",
 ]

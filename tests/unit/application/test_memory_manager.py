@@ -240,6 +240,7 @@ class MemoryManagerTests(unittest.IsolatedAsyncioTestCase):
                 tool_name="search",
                 status="success",
                 called_at=NOW,
+                completed_at=NOW,
             )
             for index in range(5)
         ]
@@ -249,6 +250,7 @@ class MemoryManagerTests(unittest.IsolatedAsyncioTestCase):
             tool_name="search",
             status="success",
             called_at=NOW,
+            completed_at=NOW,
         )
 
         updated = await self.manager.post_reasoning_update(
@@ -261,6 +263,33 @@ class MemoryManagerTests(unittest.IsolatedAsyncioTestCase):
             [tool.tool_call_id for tool in updated.tool_state],
             ["tool-1", "tool-2", "tool-3", "tool-4", "tool-5"],
         )
+
+    async def test_nullable_updates_can_be_explicitly_cleared(self) -> None:
+        memory = make_memory(with_task=True)
+        memory.user_goal = "Existing goal"
+        memory.conversation_summary = ConversationSummary(
+            summary_id="summary-1",
+            content="Existing summary",
+            created_at=NOW,
+        )
+        self.repository.memories[memory.session_id] = memory
+
+        pre_updated = await self.manager.pre_reasoning_update(
+            memory.session_id,
+            make_message("user-clear"),
+            user_goal=None,
+        )
+        self.assertIsNone(pre_updated.user_goal)
+
+        post_updated = await self.manager.post_reasoning_update(
+            memory.session_id,
+            make_message("assistant-clear", role="assistant"),
+            current_task=None,
+            conversation_summary=None,
+        )
+        self.assertIsNone(post_updated.current_task)
+        self.assertIsNone(post_updated.conversation_summary)
+        self.assertIsNone(post_updated.task_state.task_id)
 
     async def test_reset_replaces_state_but_advances_revision(self) -> None:
         memory = make_memory(revision=4, with_task=True)

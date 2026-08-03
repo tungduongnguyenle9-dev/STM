@@ -1,20 +1,21 @@
 """Domain model for a typed temporary fact."""
 
-from datetime import datetime
-from typing import Literal
+from math import isfinite
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
+from .base import DomainModel
 from .enums import FactStatus, FactValueType
-from .types import MemoryValue
+from .types import Identifier, MemoryValue, UtcDatetime
 
 
-class TemporaryFact(BaseModel):
+class TemporaryFact(DomainModel):
     """A typed fact relevant to the current session or task."""
 
-    fact_id: str
+    fact_id: Identifier
 
-    key: str = Field(max_length=200)
+    key: str = Field(min_length=1, max_length=200)
     value: MemoryValue
     value_type: FactValueType
 
@@ -22,17 +23,17 @@ class TemporaryFact(BaseModel):
 
     source: Literal["user", "tool", "open_question", "agent_inferred"]
 
-    source_message_id: str | None = None
-    source_tool_call_id: str | None = None
-    source_question_id: str | None = None
+    source_message_id: Identifier | None = None
+    source_tool_call_id: Identifier | None = None
+    source_question_id: Identifier | None = None
 
-    related_task_id: str | None = None
+    related_task_id: Identifier | None = None
 
-    created_at: datetime
-    updated_at: datetime | None = None
-    expires_at: datetime | None = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime | None = None
+    expires_at: UtcDatetime | None = None
 
-    supersedes_fact_id: str | None = None
+    supersedes_fact_id: Identifier | None = None
 
     @field_validator("value_type")
     @classmethod
@@ -52,6 +53,12 @@ class TemporaryFact(BaseModel):
             not isinstance(value, (int, float)) or isinstance(value, bool)
         ):
             raise ValueError("value_type number requires value to be int or float")
+        if (
+            value_type == FactValueType.NUMBER
+            and isinstance(value, float)
+            and not isfinite(value)
+        ):
+            raise ValueError("value_type number requires a finite value")
 
         if value_type == FactValueType.BOOLEAN and not isinstance(value, bool):
             raise ValueError("value_type boolean requires value to be bool")
@@ -63,3 +70,13 @@ class TemporaryFact(BaseModel):
             raise ValueError("value_type dict requires value to be dict")
 
         return value_type
+
+    @model_validator(mode="after")
+    def validate_timestamps(self) -> Self:
+        for field_name, value in (
+            ("updated_at", self.updated_at),
+            ("expires_at", self.expires_at),
+        ):
+            if value is not None and value < self.created_at:
+                raise ValueError(f"{field_name} must not be before created_at")
+        return self

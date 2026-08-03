@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,32 +14,47 @@ SOURCE_ROOT = PROJECT_ROOT / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from agent_stm.bootstrap import build_application  # noqa: E402
-from agent_stm.configuration import EnvironmentSettingsProvider  # noqa: E402
+from agent_stm import STMFactory  # noqa: E402
 from agent_stm.domain.constraint import Constraint  # noqa: E402
 from agent_stm.domain.current_task import CurrentTask  # noqa: E402
 from agent_stm.domain.decision_log import DecisionLogItem  # noqa: E402
+from agent_stm.domain.exceptions import STMError  # noqa: E402
 from agent_stm.domain.open_question import OpenQuestion  # noqa: E402
 from agent_stm.domain.recent_message import RecentMessage  # noqa: E402
 from agent_stm.domain.task_state import TaskState  # noqa: E402
 from agent_stm.domain.temporary_fact import TemporaryFact  # noqa: E402
 from agent_stm.domain.tool_state import ToolState  # noqa: E402
+from agent_stm.infrastructure.redis import (  # noqa: E402
+    EnvironmentRedisSTMBackendConfigLoader,
+    register_redis_backend,
+)
 
 
 async def seed() -> None:
+    if os.getenv("ALLOW_DEMO_SEED", "").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        raise RuntimeError("Refusing to seed Redis without ALLOW_DEMO_SEED=true")
     now = datetime.now(UTC)
-    settings = EnvironmentSettingsProvider().load()
-    container = build_application(settings)
+    config = EnvironmentRedisSTMBackendConfigLoader().load()
+    if config.environment == "production":
+        raise RuntimeError("Demo data must never be seeded into production Redis")
+    factory = STMFactory()
+    register_redis_backend(factory)
+    container = await factory.create(config)
     manager = container.memory_manager
-    key_prefix = settings.stm.key_prefix
-    ttl_seconds = settings.stm.ttl_seconds
+    key_prefix = config.repository.key_prefix
+    ttl_seconds = config.repository.ttl_seconds
     session_id = f"redis-insight-demo-{uuid4().hex[:8]}"
     redis_key = f"{key_prefix}{session_id}"
 
     async with container:
-        readiness = await container.readiness()
-        if not readiness.ready:
-            raise RuntimeError("Redis is not ready")
+        health = await container.health_check.check()
+        if not health.healthy:
+            raise RuntimeError(f"STM is not ready ({health.detail})")
         await manager.initialize(session_id)
         task = CurrentTask(
             task_id="task-demo-1",
@@ -152,5 +168,16 @@ async def seed() -> None:
         )
 
 
+def main() -> int:
+    """Seed demo data with concise, credential-safe failures."""
+
+    try:
+        asyncio.run(seed())
+    except (STMError, ValueError, RuntimeError) as error:
+        print(f"Redis demo seed failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
-    asyncio.run(seed())
+    raise SystemExit(main())

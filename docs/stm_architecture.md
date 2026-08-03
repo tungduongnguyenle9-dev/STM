@@ -46,10 +46,10 @@ The architecture has the following goals:
 - Keep the current design small and avoid speculative abstractions.
 - Support unit testing through dependency injection of `MemoryRepository`.
 - Preserve clear extension points for future Agent integration without implementing those integrations now.
-- Centralize runtime construction and resource ownership in one composition root.
+- Centralize STM construction and resource ownership in one component factory.
 - Validate environment configuration before opening network connections.
 - Provide readiness checks and backend-neutral observability hooks.
-- Version persisted documents and migrate legacy payloads on read.
+- Require persisted documents to use the current STM schema version.
 - Apply bounded retries only where operation semantics are safe.
 
 ## 3. Folder Structure
@@ -69,6 +69,9 @@ project-root/
 │       │
 │       ├── domain/
 │       │   ├── __init__.py
+│       │   ├── base.py
+│       │   ├── limits.py
+│       │   ├── schema.py
 │       │   ├── short_term_memory.py
 │       │   ├── recent_message.py
 │       │   ├── current_task.py
@@ -88,14 +91,12 @@ project-root/
 │       │   ├── __init__.py
 │       │   ├── health.py
 │       │   ├── memory_manager.py
-│       │   ├── schema_migrations.py
 │       │   └── interfaces/
 │       │       ├── __init__.py
 │       │       ├── memory_repository.py
 │       │       └── observability.py
 │       │
 │       ├── configuration/
-│       │   ├── contracts.py
 │       │   ├── environment.py
 │       │   └── models.py
 │       │
@@ -110,7 +111,6 @@ project-root/
 │           ├── serialization/
 │           │   └── json_memory_serializer.py
 │           └── redis/
-│               ├── config.py
 │               ├── health.py
 │               └── redis_memory_repository.py
 │
@@ -130,7 +130,7 @@ project-root/
 | `domain` | STM state, domain models, enums, type aliases, and validation rules. |
 | `application` | STM use-case orchestration through `MemoryManager` and the repository interface. |
 | `configuration` | Immutable runtime settings plus the settings-source boundary. |
-| `bootstrap` | Composition root, concrete wiring, and resource lifecycle ownership. |
+| `bootstrap` | STM component factory, concrete wiring, and resource lifecycle ownership. |
 | `infrastructure` | Redis, serialization, health, and logging adapters. |
 | `tests/unit` | Domain and application behavior without Redis. |
 | `tests/integration` | Repository behavior against Redis. |
@@ -282,7 +282,8 @@ The aggregate boundary has the following rules:
 - The repository loads and saves the aggregate as a complete unit.
 - Aggregate-wide validation ensures consistency between related models.
 - `revision` starts at `0` and is incremented after each successful save.
-- `schema_version` identifies document shape independently from optimistic-locking `revision`.
+- `schema_version` is fixed at the initial value `1` and identifies document
+  shape independently from optimistic-locking `revision`.
 - `task_state.task_id` must be consistent with `current_task.task_id`.
 - Stable identifiers are used to merge or update collection items.
 - Raw tool payloads and full conversation history are outside the aggregate.
@@ -377,10 +378,11 @@ Redis key
 └── Complete ShortTermMemory JSON document
 ```
 
-`RedisRepositorySettings` contains adapter policy: key prefix, TTL, and bounded
-read retry settings. `RedisConnectionSettings` separately contains endpoint,
+`RedisSTMBackendConfig.repository` contains key prefix, TTL, payload byte budget,
+and bounded read-retry policy. `RedisSTMBackendConfig.connection` contains endpoint,
 credentials, pool limits, TLS, health-check interval, and socket timeouts.
-Credentials are excluded from dataclass representations.
+Credentials are excluded from dataclass representations. Staging and production
+configuration is rejected unless Redis transport uses TLS.
 
 Writes are deliberately not retried by the repository. After a network failure,
 a write may already have succeeded on Redis even though its response was lost.
@@ -388,22 +390,35 @@ Blindly replaying create, compare-and-set save, or delete would make the outcome
 ambiguous. The caller receives `MemoryPersistenceError` and can reload and
 reconcile state.
 
-`JsonMemorySerializer` writes the current schema version. On read, the migration
-registry upgrades older JSON mappings before Pydantic validates the aggregate.
-A newer unsupported schema is rejected instead of being silently interpreted.
+`JsonMemorySerializer` writes the current schema version. On read, it requires
+an explicit version equal to `CURRENT_SCHEMA_VERSION` before Pydantic validates
+the aggregate. Missing, older, and newer versions are rejected; this new STM
+project does not perform automatic schema migration.
 
 ## 9. Runtime Configuration and Bootstrap
 
-`SettingsProvider` is the boundary for configuration sources.
-`EnvironmentSettingsProvider` is the current adapter and returns one immutable
-`ApplicationSettings` snapshot. Future Vault, Kubernetes, or centralized-config
-adapters can implement the same contract without changing domain or application
-code.
+`BaseSTMBackendConfig` is the minimal backend-neutral contract accepted by
+`STMFactory`. Each adapter owns a concrete typed config;
+`RedisSTMBackendConfig` belongs to the Redis package.
+`EnvironmentRedisSTMBackendConfigLoader` is an explicit standalone Redis adapter
+that returns one immutable snapshot. It is not exported from the top-level
+`agent_stm` API.
 
-`build_application(settings)` is the composition root. It creates the Redis
-client, repository, manager, health checker, and observer. The returned
-`ApplicationContainer` exposes `memory_manager`, provides readiness, owns the
-Redis connection pool, supports `async with`, and closes resources idempotently.
+In a complete Agent system, the Agent Platform owns the global configuration
+source, including environment variables, Vault, Kubernetes Secrets, or a
+centralized configuration service. It constructs the selected backend config,
+registers enabled backend creators, and passes the typed snapshot into STM; STM
+never imports or depends on the Agent Platform.
+
+`STMFactory` has an instance-local registry from provider name to a config class
+and async creator. The factory core imports no Redis code. The Redis plugin's
+`register_redis_backend(factory)` function registers `RedisSTMBackendConfig` and
+`create_redis_backend`; that creator constructs the Redis client, repository,
+and backend health probe and returns a backend-neutral `STMBackendRuntime`.
+`STMFactory.create` then wraps those objects in `MemoryManager`, `STMHealthCheck`,
+and `STMContainer`. The container supports `async with` and invokes generic async
+shutdown hooks idempotently. A future Agent Platform aggregates the exported STM
+health result with checks from LLM, Tool Runtime, Workflow, and other components.
 
 The settings are intentionally not a generic `DBConfig`. A generic bag of
 driver options would hide Redis-specific invariants and weaken typing. Backend
@@ -413,19 +428,25 @@ typed settings and composition-root wiring.
 ## 10. Dependency Diagram
 
 ```text
-Environment / other SettingsProvider
+Standalone environment / Agent Platform composition root
                │
                ▼
-        ApplicationSettings
+    concrete backend config
                │
                ▼
-     Composition Root / Container
+ register backend → STMFactory
+               │
+               ▼
+      creator → STMBackendRuntime
+               │
+               ▼
+           STMContainer
           │                 │
           ▼                 ▼
-   MemoryManager       HealthService
-          │                 ▲
-          ▼                 │
- MemoryRepository ◄── Redis adapter ──► Redis
+   MemoryManager      STMHealthCheck
+          │                 │
+          ▼                 ▼
+ MemoryRepository    RedisHealthCheck ──► Redis
           │
           ▼
  ShortTermMemory aggregate
@@ -438,9 +459,10 @@ Dependency rules:
 - `MemoryManager` receives `MemoryRepository` through dependency injection.
 - `MemoryManager` does not depend on `RedisMemoryRepository`.
 - `RedisMemoryRepository` depends inward on `MemoryRepository` and domain models.
-- The bootstrap layer may depend on every concrete layer because it is the composition root.
+- The bootstrap factory depends only on backend-neutral contracts.
 - Configuration models do not construct clients or contain global mutable state.
-- The composition root creates `RedisMemoryRepository` and injects it into `MemoryManager`.
+- Each backend plugin creates its concrete repository and registers an async creator.
+- `STMFactory` injects the returned `MemoryRepository` into `MemoryManager`.
 - Future Agent, LLM, and Tool Runtime components interact with STM through `MemoryManager`.
 - Future Agent, LLM, and Tool Runtime components never access Redis directly.
 
@@ -452,7 +474,9 @@ Dependency rules:
 - Domain-model parameters must already satisfy their model-level validation.
 - All persistence-bound `MemoryManager` operations are asynchronous.
 - All state-changing methods return the aggregate after successful persistence.
-- Optional scalar or object parameters set to `None` mean that the corresponding field is not changed.
+- Omitted scalar or object parameters leave the corresponding field unchanged.
+- Explicit `None` clears nullable fields such as `user_goal`, `current_task`, and
+  `conversation_summary`.
 - Optional collection parameters set to `None` mean that the collection is not changed.
 - Supplied collection items are merged or updated by stable item identifier.
 - Bounded collections retain the most recently existing or updated items when an upsert exceeds their schema capacity.
@@ -500,7 +524,7 @@ Normal conversation lifecycle integration uses `pre_reasoning_update()` and `pos
 
 ### `pre_reasoning_update`
 
-**Signature:** `async def pre_reasoning_update(session_id: str, user_message: RecentMessage, *, user_goal: str | None = None, current_task: CurrentTask | None = None, task_state: TaskState | None = None, constraint_updates: Sequence[Constraint] | None = None, temporary_fact_updates: Sequence[TemporaryFact] | None = None, open_question_updates: Sequence[OpenQuestion] | None = None) -> ShortTermMemory`
+**Signature:** `async def pre_reasoning_update(session_id: str, user_message: RecentMessage, *, user_goal=UNSET, current_task=UNSET, task_state=UNSET, constraint_updates: Sequence[Constraint] | None = None, temporary_fact_updates: Sequence[TemporaryFact] | None = None, open_question_updates: Sequence[OpenQuestion] | None = None) -> ShortTermMemory`
 
 | Item | Specification |
 | --- | --- |
@@ -513,7 +537,7 @@ This method does not infer goal, task, constraints, facts, or question answers f
 
 ### `post_reasoning_update`
 
-**Signature:** `async def post_reasoning_update(session_id: str, assistant_message: RecentMessage, *, current_task: CurrentTask | None = None, task_state: TaskState | None = None, tool_state_updates: Sequence[ToolState] | None = None, tool_execution_group_updates: Sequence[ToolExecutionGroup] | None = None, constraint_updates: Sequence[Constraint] | None = None, temporary_fact_updates: Sequence[TemporaryFact] | None = None, open_question_updates: Sequence[OpenQuestion] | None = None, decision_log_updates: Sequence[DecisionLogItem] | None = None, conversation_summary: ConversationSummary | None = None) -> ShortTermMemory`
+**Signature:** `async def post_reasoning_update(session_id: str, assistant_message: RecentMessage, *, current_task=UNSET, task_state=UNSET, tool_state_updates: Sequence[ToolState] | None = None, tool_execution_group_updates: Sequence[ToolExecutionGroup] | None = None, constraint_updates: Sequence[Constraint] | None = None, temporary_fact_updates: Sequence[TemporaryFact] | None = None, open_question_updates: Sequence[OpenQuestion] | None = None, decision_log_updates: Sequence[DecisionLogItem] | None = None, conversation_summary=UNSET) -> ShortTermMemory`
 
 | Item | Specification |
 | --- | --- |
@@ -523,6 +547,7 @@ This method does not infer goal, task, constraints, facts, or question answers f
 | Error behavior | Raise `MemoryNotFoundError` when the session does not exist. Propagate domain validation failure without persisting partial state. |
 
 `conversation_summary` is stored only when supplied by the caller. `MemoryManager` does not generate it.
+Passing `conversation_summary=None` explicitly clears an existing summary.
 
 ### `reset`
 
@@ -552,12 +577,18 @@ aggregate receives the next revision rather than resetting revision to zero.
 
 ## 12. Operations and Reliability
 
-- Readiness uses Redis `PING` and returns a credential-safe result.
+- `STMHealthCheck` exports one credential-safe result named `stm`. Internally,
+  `RedisHealthCheck` uses Redis `PING` plus a short-lived GET/SET/EVAL capability
+  probe. Cross-component readiness aggregation belongs to the Agent Platform.
 - Redis connection timeouts and pool limits are explicit settings.
 - Repository events contain backend, operation, outcome, duration, attempt, and
   error type; they never contain session content or credentials.
-- The default observer uses standard logging. A host can inject Prometheus,
-  OpenTelemetry, or another APM observer without changing repository logic.
+- STM owns `RepositoryOperationEvent` semantics and the backend-neutral
+  `RepositoryOperationObserver` port. The default adapter emits through standard
+  logging without installing handlers or exporters.
+- A host Agent Platform owns global telemetry configuration, credentials,
+  sampling, correlation, and Prometheus/OpenTelemetry/APM exporters. It injects
+  an observer implementation into `factory.create(...)` without changing repository logic.
 - Repository contract tests run against both the in-memory adapter and real
   Redis to preserve consistent backend semantics.
 - Integration tests use a unique key prefix and clean it with `SCAN`.
@@ -566,12 +597,14 @@ aggregate receives the next revision rather than resetting revision to zero.
 
 The architecture preserves the following bounded extension points:
 
-- A future AI Agent can integrate through the existing `MemoryManager` API.
+- A future AI Agent can integrate through the existing `MemoryManager` API and
+  compose STM through an explicitly configured `STMFactory`.
 - A future summarization integration can populate the reserved `ConversationSummary` model without moving summary generation into STM.
 - Additional domain behavior can be added to existing domain models when concrete STM rules require it.
-- A new storage backend implements `MemoryRepository`, receives its own typed
-  settings, passes the shared repository contract suite, and is selected in the
-  composition root. Domain and `MemoryManager` code remain unchanged.
+- A new storage backend implements `MemoryRepository`, defines its own
+  `BaseSTMBackendConfig` subclass and async creator returning `STMBackendRuntime`,
+  registers them with `STMFactory`, and passes the shared repository contract
+  suite. Factory, domain, and `MemoryManager` code remain unchanged.
 - Additional application operations can be added through `MemoryManager` while preserving repository encapsulation.
 
 These extension points do not add current runtime components or dependencies.
@@ -597,7 +630,7 @@ The application layer works with domain objects through `MemoryRepository`. Redi
 ### Dependency Injection
 
 `MemoryRepository` is injected into `MemoryManager`. Runtime wiring is explicit
-in the composition root instead of hidden in a Singleton or module-global
+in the STM component factory instead of hidden in a Singleton or module-global
 client. The Redis pool is shared by the container while ownership and shutdown
 remain testable.
 

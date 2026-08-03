@@ -1,243 +1,437 @@
-# Short-Term Memory Class Diagram
+# Short-Term Memory Architecture Diagrams
 
 ## Purpose
 
-This diagram presents the approved class-level architecture of the Short-Term Memory (STM) component. It shows the `ShortTermMemory` aggregate and its owned domain models, the `MemoryManager` application facade, the repository abstraction, and the Redis persistence adapter.
+These diagrams mirror the production STM code at initial schema version 1. They are
+split by responsibility so that domain ownership, persistence, runtime wiring,
+and an end-to-end request flow remain readable.
 
-The diagram focuses on architectural responsibilities, important state, public operations, ownership, and dependency direction. AI Agent, LLM, Tool Runtime, Long-Term Memory, and summarization implementations are outside the component boundary.
+AI Agent orchestration, LLM calls, Tool Runtime execution, Long-Term Memory,
+and summary generation remain outside the STM component boundary.
 
-## Mermaid Class Diagram
+## 1. Domain Aggregate
 
 ```mermaid
 classDiagram
     direction TB
 
-    class MemoryManager {
-        <<async facade>>
-        -repository: MemoryRepository
-        +initialize(session_id: str) ShortTermMemory
-        +load(session_id: str) ShortTermMemory
-        +save(memory: ShortTermMemory) ShortTermMemory
-        +pre_reasoning_update(session_id: str, user_message: RecentMessage) ShortTermMemory
-        +post_reasoning_update(session_id: str, assistant_message: RecentMessage) ShortTermMemory
-        +reset(session_id: str) ShortTermMemory
-        +delete(session_id: str) None
-    }
-
-    class MemoryRepository {
-        <<async interface>>
-        +create(memory: ShortTermMemory) ShortTermMemory
-        +load(session_id: str) ShortTermMemory
-        +save(memory: ShortTermMemory, expected_revision: int) ShortTermMemory
-        +delete(session_id: str, expected_revision: int) None
-    }
-
-    class RedisMemoryRepository {
-        <<async adapter>>
-        -redis: Redis
-        -key_prefix: str
-        -ttl_seconds: int
-        +create(memory: ShortTermMemory) ShortTermMemory
-        +load(session_id: str) ShortTermMemory
-        +save(memory: ShortTermMemory, expected_revision: int) ShortTermMemory
-        +delete(session_id: str, expected_revision: int) None
-    }
-
-    class Redis {
-        <<database>>
-    }
-
-    class RedisRepositorySettings {
-        <<immutable adapter policy>>
-        +key_prefix: str
-        +ttl_seconds: int
-        +read_retry_attempts: int
-        +retry_base_delay_seconds: float
-    }
-
-    class ApplicationContainer {
-        <<composition root result>>
-        +memory_manager: MemoryManager
-        +readiness() ReadinessReport
-        +close() None
-    }
-
-    class ApplicationSettings {
-        <<immutable configuration>>
-        +redis: RedisConnectionSettings
-        +stm: ShortTermMemorySettings
-    }
-
-    class SettingsProvider {
-        <<interface>>
-        +load() ApplicationSettings
-    }
-
-    class RepositoryOperationObserver {
-        <<interface>>
-        +record(event: RepositoryOperationEvent) None
-    }
-
-    class JsonMemorySerializer {
-        +serialize(memory: ShortTermMemory) str
-        +deserialize(payload: bytes) ShortTermMemory
+    class DomainModel {
+        <<abstract validation base>>
+        +extra: forbid
+        +validate_assignment: true
+        +strip_whitespace: true
     }
 
     class ShortTermMemory {
         <<aggregate root>>
-        +session_id: str
-        +schema_version: int
-        +revision: int
-        +user_goal: str
-        +last_updated_at: datetime
+        +Identifier session_id
+        +int schema_version = 1
+        +int revision
+        +str_or_none user_goal
+        +UtcDatetime last_updated_at
     }
-
     class RecentMessage {
-        +message_id: str
-        +role: MessageRole
-        +content: str
-        +created_at: datetime
+        +Identifier message_id
+        +MessageRole role
+        +MessageType message_type
+        +str content
+        +UtcDatetime created_at
     }
-
     class CurrentTask {
-        +task_id: str
-        +title: str
-        +updated_at: datetime
+        +Identifier task_id
+        +str title
+        +UtcDatetime created_at
+        +UtcDatetime updated_at
     }
-
     class TaskState {
-        +task_id: str
-        +status: TaskStatus
-        +current_step: str
+        +Identifier_or_none task_id
+        +TaskStatus status
+        +list~StepText~ completed_steps
+        +list~StepText~ pending_steps
+        +StepText_or_none current_step
     }
-
     class ToolState {
-        +tool_call_id: str
-        +tool_name: str
-        +status: ToolStatus
-        +input_summary: str
-        +output_summary: str
+        +Identifier tool_call_id
+        +Identifier tool_name
+        +ToolStatus status
+        +UtcDatetime called_at
+        +UtcDatetime_or_none completed_at
     }
-
     class ToolExecutionGroup {
-        +execution_group_id: str
-        +tool_call_ids: list~str~
-        +status: ToolExecutionGroupStatus
+        +Identifier execution_group_id
+        +list~Identifier~ tool_call_ids
+        +ToolExecutionGroupStatus status
+        +UtcDatetime started_at
+        +UtcDatetime_or_none completed_at
     }
-
     class Constraint {
-        +constraint_id: str
-        +text: str
-        +scope: ConstraintScope
-        +status: ConstraintStatus
+        +Identifier constraint_id
+        +str text
+        +ConstraintScope scope
+        +ConstraintStatus status
     }
-
     class TemporaryFact {
-        +fact_id: str
-        +key: str
-        +value: MemoryValue
-        +status: FactStatus
+        +Identifier fact_id
+        +str key
+        +MemoryValue value
+        +FactValueType value_type
+        +FactStatus status
     }
-
     class OpenQuestion {
-        +question_id: str
-        +question: str
-        +status: QuestionStatus
-        +answer: str
+        +Identifier question_id
+        +str question
+        +QuestionStatus status
+        +str_or_none answer
     }
-
     class DecisionLogItem {
-        +decision_id: str
-        +decision: str
-        +reason: str
-        +created_at: datetime
+        +Identifier decision_id
+        +str decision
+        +str_or_none reason
+        +UtcDatetime created_at
     }
-
     class ConversationSummary {
-        <<reserved model>>
-        +summary_id: str
-        +content: str
-        +strategy: SummaryStrategy
-        +updated_at: datetime
+        +Identifier summary_id
+        +str content
+        +SummaryStrategy strategy
+        +UtcDatetime created_at
     }
 
-    MemoryManager --> MemoryRepository : uses via dependency injection
-    MemoryManager ..> ShortTermMemory : orchestrates
-    MemoryManager ..> RecentMessage : accepts
+    DomainModel <|-- ShortTermMemory
+    DomainModel <|-- RecentMessage
+    DomainModel <|-- CurrentTask
+    DomainModel <|-- TaskState
+    DomainModel <|-- ToolState
+    DomainModel <|-- ToolExecutionGroup
+    DomainModel <|-- Constraint
+    DomainModel <|-- TemporaryFact
+    DomainModel <|-- OpenQuestion
+    DomainModel <|-- DecisionLogItem
+    DomainModel <|-- ConversationSummary
 
-    MemoryRepository <|.. RedisMemoryRepository : implements
-    RedisMemoryRepository ..> JsonMemorySerializer : delegates versioned JSON
-    RedisMemoryRepository --> RedisRepositorySettings : receives
-    RedisMemoryRepository --> RepositoryOperationObserver : emits events
-    RedisMemoryRepository --> Redis : stores complete STM JSON
-    SettingsProvider --> ApplicationSettings : produces
-    ApplicationContainer --> MemoryManager : exposes
-    ApplicationContainer --> Redis : owns lifecycle
-
-    ShortTermMemory "1" *-- "0..*" RecentMessage : recent_messages
+    ShortTermMemory "1" *-- "0..10" RecentMessage : recent_messages
     ShortTermMemory "1" *-- "0..1" CurrentTask : current_task
     ShortTermMemory "1" *-- "1" TaskState : task_state
-    ShortTermMemory "1" *-- "0..*" ToolState : tool_state
-    ShortTermMemory "1" *-- "0..*" ToolExecutionGroup : tool_execution_groups
-    ShortTermMemory "1" *-- "0..*" Constraint : constraints
-    ShortTermMemory "1" *-- "0..*" TemporaryFact : temporary_facts
-    ShortTermMemory "1" *-- "0..*" OpenQuestion : open_questions
-    ShortTermMemory "1" *-- "0..*" DecisionLogItem : decision_log
+    ShortTermMemory "1" *-- "0..5" ToolState : tool_state
+    ShortTermMemory "1" *-- "0..5" ToolExecutionGroup : tool_execution_groups
+    ShortTermMemory "1" *-- "0..20" Constraint : constraints
+    ShortTermMemory "1" *-- "0..20" TemporaryFact : temporary_facts
+    ShortTermMemory "1" *-- "0..10" OpenQuestion : open_questions
+    ShortTermMemory "1" *-- "0..10" DecisionLogItem : decision_log
     ShortTermMemory "1" *-- "0..1" ConversationSummary : conversation_summary
+    TaskState --> CurrentTask : same task_id
+    ToolExecutionGroup "0..1" --> "0..10" ToolState : tool_call_ids
 
-    TaskState --> CurrentTask : references same task_id
-    ToolExecutionGroup "0..1" --> "0..*" ToolState : references members
+    class MessageRole { <<enumeration>> }
+    class MessageType { <<enumeration>> }
+    class TaskStatus { <<enumeration>> }
+    class ToolStatus { <<enumeration>> }
+    class ToolExecutionGroupStatus { <<enumeration>> }
+    class FactValueType { <<enumeration>> }
+    class FactStatus { <<enumeration>> }
+    class ConstraintStatus { <<enumeration>> }
+    class ConstraintScope { <<enumeration>> }
+    class QuestionStatus { <<enumeration>> }
+    class SummaryStrategy { <<enumeration>> }
+
+    RecentMessage ..> MessageRole
+    RecentMessage ..> MessageType
+    TaskState ..> TaskStatus
+    ToolState ..> ToolStatus
+    ToolExecutionGroup ..> ToolExecutionGroupStatus
+    TemporaryFact ..> FactValueType
+    TemporaryFact ..> FactStatus
+    Constraint ..> ConstraintStatus
+    Constraint ..> ConstraintScope
+    OpenQuestion ..> QuestionStatus
+    ConversationSummary ..> SummaryStrategy
 ```
 
-## Design Notes
+`Identifier`, `UtcDatetime`, `MemoryValue`, and `StepText` are constrained type
+aliases rather than classes. Collection limits in the diagram match the domain
+constants used by both `ShortTermMemory` and `MemoryManager`.
 
-### Aggregate Root
+## 2. Application, Persistence, and Observability
 
-`ShortTermMemory` is the only aggregate root. It defines the consistency and persistence boundary for one session. Domain models inside the aggregate are not loaded or saved independently.
+```mermaid
+classDiagram
+    direction LR
 
-Redis persists the complete `ShortTermMemory` aggregate as one JSON document per session.
+    class UnsetType {
+        <<private sentinel>>
+    }
+    class MemoryManager {
+        <<async facade>>
+        -MemoryRepository repository
+        +initialize(session_id) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory) ShortTermMemory
+        +pre_reasoning_update(...) ShortTermMemory
+        +post_reasoning_update(...) ShortTermMemory
+        +reset(session_id) ShortTermMemory
+        +delete(session_id) None
+    }
+    class MemoryRepository {
+        <<async interface>>
+        +create(memory) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory, expected_revision) ShortTermMemory
+        +delete(session_id, expected_revision) None
+    }
+    class RedisMemoryRepository {
+        <<async adapter>>
+        -Redis redis
+        -str key_prefix
+        -int ttl_seconds
+        -int max_payload_bytes
+        -int read_retry_attempts
+        -float retry_base_delay_seconds
+        -float retry_max_delay_seconds
+        -JsonMemorySerializer serializer
+        -RepositoryOperationObserver observer
+        +create(memory) ShortTermMemory
+        +load(session_id) ShortTermMemory
+        +save(memory, expected_revision) ShortTermMemory
+        +delete(session_id, expected_revision) None
+    }
+    class JsonMemorySerializer {
+        +serialize(memory) str
+        +deserialize(str_or_bytes payload) ShortTermMemory
+    }
+    class RepositoryOperationEvent {
+        +str backend
+        +str operation
+        +OperationOutcome outcome
+        +float duration_seconds
+        +int attempt
+        +OperationPhase phase
+    }
+    class RepositoryOperationObserver {
+        <<interface>>
+        +record(event) None
+    }
+    class NoOpRepositoryOperationObserver {
+        +record(event) None
+    }
+    class LoggingRepositoryOperationObserver {
+        -Logger logger
+        +record(event) None
+    }
+    class Redis { <<external database>> }
 
-`revision` starts at `0`. Each successful compare-and-set save increments it by
-exactly one. A stale expected revision must fail with `MemoryConflictError`
-instead of overwriting a newer aggregate.
+    MemoryManager --> MemoryRepository : uses
+    MemoryManager ..> UnsetType : omitted vs explicit None
+    MemoryManager ..> ShortTermMemory : validates updates
+    MemoryRepository <|.. RedisMemoryRepository : implements
+    RedisMemoryRepository --> Redis : atomic create and Lua CAS
+    RedisMemoryRepository --> JsonMemorySerializer : delegates JSON
+    RedisMemoryRepository --> RepositoryOperationObserver : emits
+    RepositoryOperationObserver <|.. NoOpRepositoryOperationObserver
+    RepositoryOperationObserver <|.. LoggingRepositoryOperationObserver
+    RepositoryOperationObserver ..> RepositoryOperationEvent : records
 
-### Composition
+    class STMError { <<base exception>> }
+    class MemoryNotFoundError
+    class MemoryAlreadyExistsError
+    class MemoryConflictError
+    class MemoryPersistenceError
+    class MemoryPayloadTooLargeError
+    STMError <|-- MemoryNotFoundError
+    STMError <|-- MemoryAlreadyExistsError
+    STMError <|-- MemoryConflictError
+    STMError <|-- MemoryPersistenceError
+    STMError <|-- MemoryPayloadTooLargeError
+    RedisMemoryRepository ..> STMError : raises stable errors
+```
 
-The filled-diamond relationships represent composition. `RecentMessage`, `CurrentTask`, `TaskState`, `ToolState`, `ToolExecutionGroup`, `Constraint`, `TemporaryFact`, `OpenQuestion`, `DecisionLogItem`, and `ConversationSummary` belong to the lifecycle of their owning `ShortTermMemory`.
+Omitting an optional scalar/object update leaves it unchanged. Passing `None`
+explicitly clears a nullable field. Collection inputs use `None` for no update
+and are merged by unique stable identity.
 
-`ToolExecutionGroup` references its member `ToolState` objects by `tool_call_id`; it does not own their lifecycle separately. `TaskState` and `CurrentTask` are kept consistent through their shared `task_id`.
+## 3. Configuration, Bootstrap, and Health
 
-`ConversationSummary` remains a reserved child model. The STM component can store a caller-supplied summary but does not generate one.
+```mermaid
+classDiagram
+    direction TB
 
-### Repository Pattern
+    class EnvironmentRedisSTMBackendConfigLoader {
+        -Mapping environment
+        +load() RedisSTMBackendConfig
+    }
+    class BaseSTMBackendConfig {
+        <<abstract>>
+        +provider str
+    }
+    class RedisSTMBackendConfig {
+        +RedisConnectionSettings connection
+        +RedisRepositorySettings repository
+        +DeploymentEnvironment environment
+        +provider str
+    }
+    class RedisConnectionSettings {
+        +str host
+        +int port
+        +str_or_none username
+        -str_or_none password
+        +bool ssl
+        +float connect_timeout_seconds
+        +float socket_timeout_seconds
+        +int max_connections
+        +uses_tls() bool
+        +client_options() dict
+    }
+    class RedisRepositorySettings {
+        +str key_prefix
+        +int ttl_seconds
+        +int max_payload_bytes
+        +int read_retry_attempts
+        +float retry_base_delay_seconds
+        +float retry_max_delay_seconds
+    }
+    class STMFactory {
+        -dict registry
+        +register(provider, config_class, creator_func) None
+        +create(config, observer) STMContainer
+    }
+    class RedisBackendModule {
+        <<module functions>>
+        +register_redis_backend(factory) None
+        +create_redis_backend(config, observer) STMBackendRuntime
+    }
+    class STMBackendRuntime {
+        +MemoryRepository repository
+        +HealthCheck health_check
+        +tuple shutdown_hooks
+    }
+    class STMContainer {
+        +MemoryManager memory_manager
+        -HealthCheck health_check
+        -list~AsyncShutdownHook~ shutdown_hooks
+        +health_check() HealthCheck
+        +close() None
+    }
+    class AsyncShutdownHook {
+        <<callable>>
+        +call() None
+    }
+    class STMHealthCheck {
+        -HealthCheck dependency_check
+        +check() HealthCheckResult
+    }
+    class HealthCheck {
+        <<protocol>>
+        +check() HealthCheckResult
+    }
+    class RedisHealthCheck {
+        -Redis redis
+        -str key_prefix
+        +check() HealthCheckResult
+    }
+    class HealthCheckResult {
+        +str name
+        +bool healthy
+        +float latency_seconds
+        +str_or_none detail
+    }
+    class Redis { <<external resource>> }
 
-`MemoryRepository` is the persistence interface required by the application layer. `RedisMemoryRepository` implements that interface and owns Redis-specific key construction, JSON serialization, deserialization, and TTL handling.
+    BaseSTMBackendConfig <|-- RedisSTMBackendConfig
+    EnvironmentRedisSTMBackendConfigLoader --> RedisSTMBackendConfig : creates standalone config
+    RedisSTMBackendConfig *-- RedisConnectionSettings
+    RedisSTMBackendConfig *-- RedisRepositorySettings
+    RedisBackendModule ..> STMFactory : registers Redis
+    RedisBackendModule ..> RedisSTMBackendConfig : consumes
+    RedisBackendModule ..> RedisMemoryRepository : creates
+    RedisBackendModule ..> RedisHealthCheck : creates
+    RedisBackendModule --> STMBackendRuntime : returns
+    STMFactory ..> BaseSTMBackendConfig : consumes
+    STMFactory --> STMBackendRuntime : awaits creator
+    STMFactory ..> STMContainer : builds
+    STMFactory ..> STMHealthCheck : wraps health
+    STMContainer --> MemoryManager : exposes
+    STMContainer --> HealthCheck : exposes component check
+    STMContainer o-- AsyncShutdownHook : owns lifecycle
+    STMBackendRuntime o-- AsyncShutdownHook
+    HealthCheck <|.. STMHealthCheck
+    HealthCheck <|.. RedisHealthCheck
+    STMHealthCheck --> HealthCheck : wraps backend check
+    RedisHealthCheck --> Redis : PING and capability probe
+    STMHealthCheck --> HealthCheckResult : returns name stm
+```
 
-Repository operations are asynchronous. `create` is atomic, `save` uses
-optimistic locking through keyword-only `expected_revision`, and repository
-`delete` is also a compare-and-set operation.
-The aggregate passed to `save` must have `memory.revision ==
-expected_revision`.
+`STMFactory` is a runtime registry owned by the host composition root. It never
+imports Redis. `RedisBackendModule` represents functions in
+`infrastructure/redis/backend.py`; the module registers and creates only the
+Redis adapter. Staging and production Redis config rejects a connection without
+TLS.
 
-`MemoryManager` is the only application component permitted to use `MemoryRepository`. Future AI Agent, LLM, and Tool Runtime integrations must interact with STM through `MemoryManager` and must never access Redis directly.
+## 4. Example Request Flow
 
-`MemoryManager.delete` provides the idempotent public operation by treating a
-repository `MemoryNotFoundError` as success.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Agent as Agent orchestration / LLM
+    participant Container as STMContainer
+    participant Manager as MemoryManager
+    participant Repo as RedisMemoryRepository
+    participant Redis
+    participant Tool as Flight search tool
 
-`RedisRepositorySettings` validates key namespace, TTL, and bounded read retry
-policy. Connection settings are separate. `ApplicationContainer` owns the
-shared Redis pool and its shutdown; no Singleton or global client is required.
+    Note over Agent,Redis: Application startup
+    Agent->>Container: health_check.check()
+    Container->>Redis: STM check wraps Redis capability probe
+    Redis-->>Container: HealthCheckResult(name = stm, healthy = true)
 
-`schema_version` tracks the persisted JSON shape. `revision` remains exclusively
-for optimistic locking. Legacy unversioned documents are migrated before domain
-validation.
+    User->>Agent: Find SGN to DAD flight under budget
+    Agent->>Manager: initialize("ses-flight-001")
+    Manager->>Repo: create(STM revision 0)
+    Repo->>Redis: SET NX with TTL
+    Redis-->>Repo: created
+    Repo-->>Manager: STM revision 0
 
-### Dependency Direction
+    Agent->>Manager: pre_reasoning_update(message, goal, task, facts, constraints)
+    Manager->>Repo: load(session_id)
+    Repo->>Redis: GET
+    Redis-->>Repo: JSON revision 0
+    Repo-->>Manager: STM revision 0
+    Manager->>Manager: bounded merge and aggregate validation
+    Manager->>Repo: save(expected_revision = 0)
+    Repo->>Redis: Lua CAS and TTL refresh
+    Redis-->>Repo: CAS success, revision 1
+    Repo-->>Manager: STM revision 1
+    Manager-->>Agent: input persisted
 
-Dependencies point inward:
+    Agent->>Tool: search flights
+    Tool-->>Agent: matching flights
 
-- Domain models do not depend on application or infrastructure classes.
-- `MemoryManager` depends on domain models and the `MemoryRepository` interface.
-- `RedisMemoryRepository` depends on the repository interface and domain aggregate.
-- `MemoryManager` receives the repository through dependency injection and does not depend on the Redis implementation.
-- Redis remains an infrastructure detail outside the domain and application layers.
+    Agent->>Manager: post_reasoning_update(message, tool state, decision)
+    Manager->>Repo: load then save(expected_revision = 1)
+    Repo->>Redis: Lua CAS, revision 1 to 2
+    Redis-->>Repo: CAS success, revision 2
+    Repo-->>Manager: STM revision 2
+    Manager-->>Agent: output persisted
+    Agent-->>User: matching options
+```
+
+The Agent, LLM, and tool execution remain outside STM. The diagram shows how
+the external orchestration records input before reasoning and records output
+after reasoning. `schema_version` remains `1`; only the per-session `revision`
+advances from `0` to `1` to `2` after successful persistence operations.
+
+## Reading Order
+
+1. Start with `Configuration, Bootstrap, and Health` to see object creation.
+2. Follow `Application, Persistence, and Observability` for runtime operations.
+3. Inspect `Domain Aggregate` for data ownership and invariants.
+4. Finish with `Example Request Flow` to connect the runtime components.
+
+## Boundary Rules
+
+- Domain models depend only on domain code and Pydantic.
+- `MemoryManager` depends on `MemoryRepository`, never on Redis.
+- Redis, logging, serialization, and readiness probes are infrastructure details.
+- `STMContainer` owns STM resource lifecycle; no Singleton/global client is used.
+- STM owns its settings schema and repository event semantics. A future Agent
+  Platform owns global environment/secret loading, the global composition root,
+  telemetry exporters, and exporter configuration.
+- Agent, LLM, and Tool Runtime integrations call STM through `MemoryManager`.

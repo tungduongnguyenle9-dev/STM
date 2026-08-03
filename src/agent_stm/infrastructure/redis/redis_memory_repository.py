@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from random import uniform
 from time import perf_counter
 from typing import Final, TypeVar
 
@@ -15,6 +16,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from agent_stm.application.interfaces.memory_repository import MemoryRepository
 from agent_stm.application.interfaces.observability import (
     NoOpRepositoryOperationObserver,
+    OperationOutcome,
     RepositoryOperationEvent,
     RepositoryOperationObserver,
 )
@@ -22,11 +24,13 @@ from agent_stm.domain.exceptions import (
     MemoryAlreadyExistsError,
     MemoryConflictError,
     MemoryNotFoundError,
+    MemoryPayloadTooLargeError,
     MemoryPersistenceError,
 )
 from agent_stm.domain.short_term_memory import ShortTermMemory
-from agent_stm.infrastructure.redis.config import RedisRepositorySettings
 from agent_stm.infrastructure.serialization import JsonMemorySerializer
+
+from .settings import RedisRepositorySettings
 
 _ResultT = TypeVar("_ResultT")
 _NOT_FOUND: Final = 0
@@ -102,27 +106,47 @@ class RedisMemoryRepository(MemoryRepository):
         serializer: JsonMemorySerializer | None = None,
         observer: RepositoryOperationObserver | None = None,
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[float], float] | None = None,
     ) -> None:
         self._redis = redis
         self._key_prefix = config.key_prefix
         self._ttl_seconds = config.ttl_seconds
+        self._max_payload_bytes = config.max_payload_bytes
         self._read_retry_attempts = config.read_retry_attempts
         self._retry_base_delay_seconds = config.retry_base_delay_seconds
+        self._retry_max_delay_seconds = config.retry_max_delay_seconds
         self._serializer = serializer or JsonMemorySerializer()
         self._observer = observer or NoOpRepositoryOperationObserver()
         self._sleeper = sleeper
+        self._jitter = jitter or _with_equal_jitter
 
     async def create(self, memory: ShortTermMemory) -> ShortTermMemory:
         """Atomically persist a new revision-zero aggregate."""
 
+        started_at = perf_counter()
         if memory.revision != 0:
+            self._record_repository_outcome(
+                "create",
+                "conflict",
+                started_at=started_at,
+                error_type="MemoryConflictError",
+            )
             raise MemoryConflictError(
                 memory.session_id,
                 expected_revision=0,
                 actual_revision=memory.revision,
             )
 
-        payload = self._serialize(memory, operation="create")
+        try:
+            payload = self._serialize(memory, operation="create")
+        except Exception as error:
+            self._record_repository_outcome(
+                "create",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
+            raise
         try:
             created = await self._execute_redis(
                 "create",
@@ -134,18 +158,36 @@ class RedisMemoryRepository(MemoryRepository):
                 ),
             )
         except RedisError as error:
+            self._record_repository_outcome(
+                "create",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
             raise MemoryPersistenceError(
                 "create",
                 memory.session_id,
             ) from error
 
         if not created:
+            self._record_repository_outcome(
+                "create",
+                "already_exists",
+                started_at=started_at,
+                error_type="MemoryAlreadyExistsError",
+            )
             raise MemoryAlreadyExistsError(memory.session_id)
+        self._record_repository_outcome(
+            "create",
+            "success",
+            started_at=started_at,
+        )
         return memory
 
     async def load(self, session_id: str) -> ShortTermMemory:
-        """Load, migrate, and validate a complete aggregate."""
+        """Load and validate a current-schema aggregate."""
 
+        started_at = perf_counter()
         try:
             payload = await self._execute_redis(
                 "load",
@@ -153,11 +195,38 @@ class RedisMemoryRepository(MemoryRepository):
                 retry_read=True,
             )
         except RedisError as error:
+            self._record_repository_outcome(
+                "load",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
             raise MemoryPersistenceError("load", session_id) from error
 
         if payload is None:
+            self._record_repository_outcome(
+                "load",
+                "not_found",
+                started_at=started_at,
+                error_type="MemoryNotFoundError",
+            )
             raise MemoryNotFoundError(session_id)
-        return self._deserialize(payload, session_id=session_id)
+        try:
+            memory = self._deserialize(payload, session_id=session_id)
+        except Exception as error:
+            self._record_repository_outcome(
+                "load",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
+            raise
+        self._record_repository_outcome(
+            "load",
+            "success",
+            started_at=started_at,
+        )
+        return memory
 
     async def save(
         self,
@@ -167,7 +236,14 @@ class RedisMemoryRepository(MemoryRepository):
     ) -> ShortTermMemory:
         """Atomically save and increment an aggregate revision."""
 
+        started_at = perf_counter()
         if memory.revision != expected_revision:
+            self._record_repository_outcome(
+                "save",
+                "conflict",
+                started_at=started_at,
+                error_type="MemoryConflictError",
+            )
             raise MemoryConflictError(
                 memory.session_id,
                 expected_revision=expected_revision,
@@ -178,7 +254,16 @@ class RedisMemoryRepository(MemoryRepository):
             memory,
             revision=expected_revision + 1,
         )
-        payload = self._serialize(persisted_memory, operation="save")
+        try:
+            payload = self._serialize(persisted_memory, operation="save")
+        except Exception as error:
+            self._record_repository_outcome(
+                "save",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
+            raise
         try:
             raw_result = await self._execute_redis(
                 "save",
@@ -192,31 +277,65 @@ class RedisMemoryRepository(MemoryRepository):
                 ),
             )
         except RedisError as error:
+            self._record_repository_outcome(
+                "save",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
             raise MemoryPersistenceError(
                 "save",
                 memory.session_id,
             ) from error
 
-        status, observed_revision = self._parse_script_result(
-            raw_result,
-            operation="save",
-            session_id=memory.session_id,
-        )
-        self._raise_for_script_status(
-            status,
-            session_id=memory.session_id,
-            expected_revision=expected_revision,
-            actual_revision=observed_revision,
-            operation="save",
-        )
+        try:
+            status, observed_revision = self._parse_script_result(
+                raw_result,
+                operation="save",
+                session_id=memory.session_id,
+            )
+            self._raise_for_script_status(
+                status,
+                session_id=memory.session_id,
+                expected_revision=expected_revision,
+                actual_revision=observed_revision,
+                operation="save",
+            )
+        except Exception as error:
+            outcome: OperationOutcome = (
+                "not_found"
+                if isinstance(error, MemoryNotFoundError)
+                else "conflict"
+                if isinstance(error, MemoryConflictError)
+                else "error"
+            )
+            self._record_repository_outcome(
+                "save",
+                outcome,
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
+            raise
         if observed_revision != persisted_memory.revision:
             revision_error = ValueError(
                 "Redis save script returned an unexpected revision"
             )
-            raise MemoryPersistenceError(
+            persistence_error = MemoryPersistenceError(
                 "save",
                 memory.session_id,
-            ) from revision_error
+            )
+            self._record_repository_outcome(
+                "save",
+                "error",
+                started_at=started_at,
+                error_type=type(persistence_error).__name__,
+            )
+            raise persistence_error from revision_error
+        self._record_repository_outcome(
+            "save",
+            "success",
+            started_at=started_at,
+        )
         return persisted_memory
 
     async def delete(
@@ -227,6 +346,7 @@ class RedisMemoryRepository(MemoryRepository):
     ) -> None:
         """Atomically delete an aggregate when its revision still matches."""
 
+        started_at = perf_counter()
         try:
             raw_result = await self._execute_redis(
                 "delete",
@@ -238,19 +358,46 @@ class RedisMemoryRepository(MemoryRepository):
                 ),
             )
         except RedisError as error:
+            self._record_repository_outcome(
+                "delete",
+                "error",
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
             raise MemoryPersistenceError("delete", session_id) from error
 
-        status, observed_revision = self._parse_script_result(
-            raw_result,
-            operation="delete",
-            session_id=session_id,
-        )
-        self._raise_for_script_status(
-            status,
-            session_id=session_id,
-            expected_revision=expected_revision,
-            actual_revision=observed_revision,
-            operation="delete",
+        try:
+            status, observed_revision = self._parse_script_result(
+                raw_result,
+                operation="delete",
+                session_id=session_id,
+            )
+            self._raise_for_script_status(
+                status,
+                session_id=session_id,
+                expected_revision=expected_revision,
+                actual_revision=observed_revision,
+                operation="delete",
+            )
+        except Exception as error:
+            outcome: OperationOutcome = (
+                "not_found"
+                if isinstance(error, MemoryNotFoundError)
+                else "conflict"
+                if isinstance(error, MemoryConflictError)
+                else "error"
+            )
+            self._record_repository_outcome(
+                "delete",
+                outcome,
+                started_at=started_at,
+                error_type=type(error).__name__,
+            )
+            raise
+        self._record_repository_outcome(
+            "delete",
+            "success",
+            started_at=started_at,
         )
 
     async def _execute_redis(
@@ -279,12 +426,16 @@ class RedisMemoryRepository(MemoryRepository):
                         duration_seconds=perf_counter() - started_at,
                         attempt=attempt,
                         error_type=type(error).__name__,
+                        phase="backend",
                     )
                 )
                 if not can_retry:
                     raise
-                delay = self._retry_base_delay_seconds * (2 ** (attempt - 1))
-                await self._sleeper(delay)
+                maximum_delay = min(
+                    self._retry_base_delay_seconds * (2 ** (attempt - 1)),
+                    self._retry_max_delay_seconds,
+                )
+                await self._sleeper(self._jitter(maximum_delay))
             else:
                 self._record(
                     RepositoryOperationEvent(
@@ -293,6 +444,7 @@ class RedisMemoryRepository(MemoryRepository):
                         outcome="success",
                         duration_seconds=perf_counter() - started_at,
                         attempt=attempt,
+                        phase="backend",
                     )
                 )
                 return result
@@ -306,6 +458,26 @@ class RedisMemoryRepository(MemoryRepository):
             # Telemetry must never change persistence behavior.
             return
 
+    def _record_repository_outcome(
+        self,
+        operation: str,
+        outcome: OperationOutcome,
+        *,
+        started_at: float,
+        error_type: str | None = None,
+    ) -> None:
+        self._record(
+            RepositoryOperationEvent(
+                backend="redis",
+                operation=operation,
+                outcome=outcome,
+                duration_seconds=perf_counter() - started_at,
+                attempt=1,
+                error_type=error_type,
+                phase="repository",
+            )
+        )
+
     def _key(self, session_id: str) -> str:
         return f"{self._key_prefix}{session_id}"
 
@@ -316,7 +488,17 @@ class RedisMemoryRepository(MemoryRepository):
         operation: str,
     ) -> str:
         try:
-            return self._serializer.serialize(memory)
+            payload = self._serializer.serialize(memory)
+            actual_bytes = len(payload.encode("utf-8"))
+            if actual_bytes > self._max_payload_bytes:
+                raise MemoryPayloadTooLargeError(
+                    memory.session_id,
+                    actual_bytes=actual_bytes,
+                    maximum_bytes=self._max_payload_bytes,
+                )
+            return payload
+        except MemoryPayloadTooLargeError:
+            raise
         except Exception as error:
             raise MemoryPersistenceError(
                 operation,
@@ -389,3 +571,7 @@ class RedisMemoryRepository(MemoryRepository):
             raise MemoryPersistenceError(operation, session_id) from error
         error = ValueError(f"Redis script returned unknown status {status}")
         raise MemoryPersistenceError(operation, session_id) from error
+
+
+def _with_equal_jitter(maximum_delay: float) -> float:
+    return uniform(maximum_delay / 2, maximum_delay)

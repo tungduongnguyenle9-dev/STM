@@ -1,15 +1,13 @@
-"""Application composition root."""
+"""STM component composition and resource lifecycle."""
 
-from .container import ApplicationContainer
-from .factory import (
-    build_application,
-    build_redis_repository,
-    create_redis_client,
-)
+from .backend_runtime import AsyncShutdownHook, STMBackendRuntime
+from .container import STMContainer
+from .factory import STMBackendCreator, STMFactory
 
 __all__ = [
-    "ApplicationContainer",
-    "build_application",
-    "build_redis_repository",
-    "create_redis_client",
+    "AsyncShutdownHook",
+    "STMBackendCreator",
+    "STMBackendRuntime",
+    "STMContainer",
+    "STMFactory",
 ]

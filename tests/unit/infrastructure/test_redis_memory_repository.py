@@ -8,31 +8,36 @@ from redis.exceptions import ConnectionError, RedisError
 from agent_stm.application.interfaces.observability import (
     RepositoryOperationEvent,
 )
+from agent_stm.domain.conversation_summary import ConversationSummary
 from agent_stm.domain.exceptions import (
     MemoryAlreadyExistsError,
     MemoryConflictError,
     MemoryNotFoundError,
+    MemoryPayloadTooLargeError,
     MemoryPersistenceError,
 )
-from agent_stm.infrastructure.redis.config import RedisConfig
 from agent_stm.infrastructure.redis.redis_memory_repository import (
     _DELETE_SCRIPT,
     _SAVE_SCRIPT,
     RedisMemoryRepository,
 )
+from agent_stm.infrastructure.redis.settings import RedisRepositorySettings
 from tests.helpers import make_memory
 
 
-class RedisConfigTests(unittest.TestCase):
+class RedisRepositorySettingsTests(unittest.TestCase):
     def test_accepts_explicit_valid_values(self) -> None:
-        config = RedisConfig(key_prefix="stm:test:", ttl_seconds=60)
+        config = RedisRepositorySettings(key_prefix="stm:test:", ttl_seconds=60)
         self.assertEqual(config.key_prefix, "stm:test:")
         self.assertEqual(config.ttl_seconds, 60)
 
     def test_rejects_invalid_key_prefix(self) -> None:
         for value, error in ((None, TypeError), (1, TypeError), (" ", ValueError)):
             with self.subTest(value=value), self.assertRaises(error):
-                RedisConfig(key_prefix=value, ttl_seconds=60)  # type: ignore[arg-type]
+                RedisRepositorySettings(  # type: ignore[arg-type]
+                    key_prefix=value,
+                    ttl_seconds=60,
+                )
 
     def test_rejects_invalid_ttl(self) -> None:
         for value, error in (
@@ -42,7 +47,7 @@ class RedisConfigTests(unittest.TestCase):
             (-1, ValueError),
         ):
             with self.subTest(value=value), self.assertRaises(error):
-                RedisConfig(
+                RedisRepositorySettings(
                     key_prefix="stm:",
                     ttl_seconds=value,  # type: ignore[arg-type]
                 )
@@ -53,7 +58,7 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.redis = AsyncMock()
         self.repository = RedisMemoryRepository(
             self.redis,
-            RedisConfig(
+            RedisRepositorySettings(
                 key_prefix="stm:test:",
                 ttl_seconds=300,
                 read_retry_attempts=1,
@@ -103,6 +108,27 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.operation, "create")
         self.assertIsInstance(raised.exception.__cause__, RedisError)
 
+    async def test_create_rejects_payload_over_byte_budget(self) -> None:
+        memory = make_memory()
+        memory.conversation_summary = ConversationSummary(
+            summary_id="summary-1",
+            content="x" * 5_000,
+            created_at=memory.last_updated_at,
+        )
+        repository = RedisMemoryRepository(
+            self.redis,
+            RedisRepositorySettings(
+                key_prefix="stm:test:",
+                ttl_seconds=300,
+                max_payload_bytes=4_096,
+            ),
+        )
+
+        with self.assertRaises(MemoryPayloadTooLargeError):
+            await repository.create(memory)
+
+        self.redis.set.assert_not_awaited()
+
     async def test_load_deserializes_aggregate(self) -> None:
         memory = make_memory(revision=3)
         self.redis.get.return_value = memory.model_dump_json().encode()
@@ -150,7 +176,7 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
         observer = RecordingObserver()
         repository = RedisMemoryRepository(
             self.redis,
-            RedisConfig(
+            RedisRepositorySettings(
                 key_prefix="stm:test:",
                 ttl_seconds=300,
                 read_retry_attempts=3,
@@ -158,6 +184,7 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
             ),
             observer=observer,
             sleeper=sleeper,
+            jitter=lambda delay: delay,
         )
 
         loaded = await repository.load("session-1")
@@ -167,15 +194,19 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
         sleeper.assert_awaited_once_with(0.25)
         self.assertEqual(
             [event.outcome for event in observer.events],
-            ["retry", "success"],
+            ["retry", "success", "success"],
         )
-        self.assertEqual([event.attempt for event in observer.events], [1, 2])
+        self.assertEqual([event.attempt for event in observer.events], [1, 2, 1])
+        self.assertEqual(
+            [event.phase for event in observer.events],
+            ["backend", "backend", "repository"],
+        )
 
     async def test_observer_failure_does_not_break_persistence(self) -> None:
         self.redis.get.return_value = make_memory().model_dump_json()
         repository = RedisMemoryRepository(
             self.redis,
-            RedisConfig(
+            RedisRepositorySettings(
                 key_prefix="stm:test:",
                 ttl_seconds=300,
                 read_retry_attempts=1,
@@ -187,16 +218,15 @@ class RedisMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(loaded.session_id, "session-1")
 
-    async def test_load_migrates_legacy_payload_without_schema_version(
+    async def test_load_rejects_payload_without_schema_version(
         self,
     ) -> None:
         self.redis.get.return_value = make_memory().model_dump_json(
             exclude={"schema_version"}
         )
 
-        loaded = await self.repository.load("session-1")
-
-        self.assertEqual(loaded.schema_version, 1)
+        with self.assertRaises(MemoryPersistenceError):
+            await self.repository.load("session-1")
 
     async def test_load_rejects_newer_schema_version(self) -> None:
         payload = make_memory().model_dump(mode="json")

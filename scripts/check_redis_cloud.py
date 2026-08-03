@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -14,26 +15,42 @@ SOURCE_ROOT = PROJECT_ROOT / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from agent_stm.bootstrap import build_application  # noqa: E402
-from agent_stm.configuration import EnvironmentSettingsProvider  # noqa: E402
+from agent_stm import STMFactory  # noqa: E402
+from agent_stm.domain.exceptions import STMError  # noqa: E402
+from agent_stm.infrastructure.redis import (  # noqa: E402
+    EnvironmentRedisSTMBackendConfigLoader,
+    register_redis_backend,
+)
 
 
 async def verify() -> None:
     """Check readiness and exercise initialize, load, and delete."""
 
-    settings = EnvironmentSettingsProvider().load()
-    container = build_application(settings)
+    config = EnvironmentRedisSTMBackendConfigLoader().load()
+    if config.environment == "production" and os.getenv(
+        "ALLOW_PRODUCTION_REDIS_CHECK",
+        "",
+    ).strip().lower() not in {"1", "true", "yes", "on"}:
+        raise RuntimeError(
+            "Refusing to mutate production Redis without "
+            "ALLOW_PRODUCTION_REDIS_CHECK=true"
+        )
+    factory = STMFactory()
+    register_redis_backend(factory)
+    container = await factory.create(config)
     manager = container.memory_manager
     session_id = f"cloud-check-{uuid4()}"
     session_created = False
 
     async with container:
-        readiness = await container.readiness()
-        if not readiness.ready:
-            detail = readiness.checks[0].detail if readiness.checks else None
-            raise ConnectionError(f"Redis readiness failed ({detail})")
-        latency_ms = readiness.checks[0].latency_seconds * 1000
-        print(f"Redis readiness succeeded ({latency_ms:.1f} ms)")
+        health = await container.health_check.check()
+        if not health.healthy:
+            detail = health.detail
+            if detail == "redis: AuthenticationError":
+                raise AuthenticationError
+            raise ConnectionError(f"STM readiness failed ({detail})")
+        latency_ms = health.latency_seconds * 1000
+        print(f"STM readiness succeeded ({latency_ms:.1f} ms)")
 
         try:
             created = await manager.initialize(session_id)
@@ -74,7 +91,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    except (RedisError, ValueError, RuntimeError) as error:
+    except (RedisError, STMError, ValueError, RuntimeError) as error:
         print(f"Redis Cloud check failed: {error}", file=sys.stderr)
         return 1
     return 0

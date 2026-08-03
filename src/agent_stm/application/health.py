@@ -1,13 +1,13 @@
-"""Backend-neutral readiness reporting."""
+"""STM component health contract exposed to a host Agent Platform."""
 
-import asyncio
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Protocol
 
 
 @dataclass(frozen=True, slots=True)
 class HealthCheckResult:
-    """Result of one dependency health check."""
+    """Credential-safe result of one component or dependency health check."""
 
     name: str
     healthy: bool
@@ -15,30 +15,42 @@ class HealthCheckResult:
     detail: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class ReadinessReport:
-    """Aggregated readiness state for the STM component."""
-
-    checks: tuple[HealthCheckResult, ...]
-
-    @property
-    def ready(self) -> bool:
-        return bool(self.checks) and all(check.healthy for check in self.checks)
-
-
 class HealthCheck(Protocol):
-    """Check one runtime dependency."""
+    """Structural contract for one asynchronous health check."""
 
     async def check(self) -> HealthCheckResult:
-        """Return dependency health without raising operational errors."""
+        """Return component or dependency health without operational errors."""
 
 
-class HealthService:
-    """Run all registered dependency checks."""
+class STMHealthCheck:
+    """Expose one STM-level result while hiding its backend health probe.
 
-    def __init__(self, checks: tuple[HealthCheck, ...]) -> None:
-        self._checks = checks
+    STM owns the rules that determine whether its persistence capability is
+    usable. A host Agent Platform can aggregate this single result with health
+    checks exported by the LLM gateway, tool runtime, and other components.
+    """
 
-    async def readiness(self) -> ReadinessReport:
-        results = await asyncio.gather(*(check.check() for check in self._checks))
-        return ReadinessReport(checks=tuple(results))
+    def __init__(self, dependency_check: HealthCheck) -> None:
+        self._dependency_check = dependency_check
+
+    async def check(self) -> HealthCheckResult:
+        started_at = perf_counter()
+        try:
+            dependency = await self._dependency_check.check()
+        except Exception as error:
+            return HealthCheckResult(
+                name="stm",
+                healthy=False,
+                latency_seconds=perf_counter() - started_at,
+                detail=f"DependencyCheck{type(error).__name__}",
+            )
+
+        detail = None
+        if not dependency.healthy:
+            detail = f"{dependency.name}: {dependency.detail or 'unhealthy'}"
+        return HealthCheckResult(
+            name="stm",
+            healthy=dependency.healthy,
+            latency_seconds=perf_counter() - started_at,
+            detail=detail,
+        )

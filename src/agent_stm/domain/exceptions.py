@@ -53,3 +53,22 @@ class MemoryPersistenceError(STMError):
 
         target = f" for session {session_id!r}" if session_id is not None else ""
         super().__init__(f"Short-term memory {operation} failed{target}")
+
+
+class MemoryPayloadTooLargeError(STMError):
+    """Raised before persistence when an aggregate exceeds its byte budget."""
+
+    def __init__(
+        self,
+        session_id: str,
+        *,
+        actual_bytes: int,
+        maximum_bytes: int,
+    ) -> None:
+        self.session_id = session_id
+        self.actual_bytes = actual_bytes
+        self.maximum_bytes = maximum_bytes
+        super().__init__(
+            "Short-term memory payload exceeds the configured byte budget "
+            f"for session {session_id!r}: {actual_bytes} > {maximum_bytes}"
+        )

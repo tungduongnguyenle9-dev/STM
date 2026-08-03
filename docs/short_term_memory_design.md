@@ -102,7 +102,7 @@ Story này tập trung vào **design document, schema và kiến trúc persisten
 
 ## 6. Pydantic-style Schema
 
-> Note: Schema này dùng Python 3.10+ và Pydantic v2.
+> Note: Schema này dùng Python 3.12+ và Pydantic v2, khớp với `pyproject.toml`.
 
 ```python
 from datetime import datetime
@@ -565,7 +565,7 @@ class ShortTermMemory(BaseModel):
 | Field                   | Type                          | Ý nghĩa                                                                                               |
 | ----------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `session_id`            | `str`                         | ID của session hiện tại. Dùng để phân biệt memory giữa các session.                                   |
-| `schema_version`        | `int`                         | Phiên bản cấu trúc JSON persisted; độc lập với revision dùng cho concurrency.                         |
+| `schema_version`        | `int`                         | Phiên bản cấu trúc JSON persisted; hiện cố định ở schema đầu tiên `1`, độc lập với revision.           |
 | `revision`              | `int`                         | Phiên bản aggregate dùng cho optimistic locking; bắt đầu từ `0`.                                     |
 | `user_goal`             | `str \| None`                 | Mục tiêu tổng quát của user trong session/workflow hiện tại.                                          |
 | `current_task`          | `CurrentTask \| None`         | Task hiện tại agent đang xử lý. Dùng object thay vì string để có `task_id` ổn định.                   |
@@ -1809,6 +1809,9 @@ project-root/
 │       │
 │       ├── domain/
 │       │   ├── __init__.py
+│       │   ├── base.py
+│       │   ├── limits.py
+│       │   ├── schema.py
 │       │   ├── short_term_memory.py
 │       │   ├── recent_message.py
 │       │   ├── current_task.py
@@ -1835,7 +1838,6 @@ project-root/
 │           ├── __init__.py
 │           └── redis/
 │               ├── __init__.py
-│               ├── config.py
 │               └── redis_memory_repository.py
 │
 └── tests/
@@ -1864,24 +1866,45 @@ Trách nhiệm của các file:
 | `conversation_summary.py` | Chứa `ConversationSummary`; STM chỉ lưu summary do caller cung cấp. |
 | `enums.py` | Chứa các enum được dùng chung bởi domain models. |
 | `types.py` | Chứa các type alias dùng chung như `Priority`, `MemoryScalar` và `MemoryValue`. |
+| `schema.py` | Chứa `CURRENT_SCHEMA_VERSION = 1`, contract của JSON STM hiện tại. |
 | `exceptions.py` | Chứa stable exception hierarchy của STM library. |
 | `memory_manager.py` | Chứa application facade và lifecycle orchestration. |
 | `memory_repository.py` | Chứa async `MemoryRepository` interface. |
-| `configuration/models.py` | Chứa typed immutable settings cho connection/pool và STM policy. |
-| `configuration/environment.py` | Adapter đọc settings từ environment qua `SettingsProvider`. |
-| `bootstrap/factory.py` | Composition root tạo Redis client, repository, manager, health và observer. |
-| `config.py` | Chứa immutable `RedisRepositorySettings` cho key prefix, TTL và bounded read retry. |
-| `json_memory_serializer.py` | Versioned JSON serializer và schema migration trước validation. |
+| `configuration/base.py` | Chứa `BaseSTMBackendConfig`, contract config tối thiểu và trung lập backend. |
+| `bootstrap/factory.py` | Chứa registry `STMFactory`; chọn creator theo provider nhưng không import Redis. |
+| `bootstrap/backend_runtime.py` | Chứa bundle trung lập `STMBackendRuntime` và async shutdown hook. |
+| `infrastructure/redis/settings.py` | Chứa typed immutable config riêng của Redis backend. |
+| `infrastructure/redis/environment.py` | Adapter standalone đọc environment và trả `RedisSTMBackendConfig`. |
+| `infrastructure/redis/backend.py` | Tạo Redis runtime và đăng ký Redis creator với `STMFactory`. |
+| `json_memory_serializer.py` | JSON serializer; yêu cầu đúng schema version hiện tại trước validation. |
 | `redis_memory_repository.py` | Chứa async `RedisMemoryRepository`. |
 
 `RedisMemoryRepository` nhận async Redis client và `RedisRepositorySettings` qua dependency
-injection. Composition root sở hữu và đóng Redis client; repository không có
+injection. `STMContainer` sở hữu và đóng Redis client; repository không có
 `close()` và không tự tạo connection pool. Khi load, adapter verify
 `ShortTermMemory.session_id` khớp với session ID dùng để tạo Redis key.
 
-Serializer, migration, configuration provider, health và observability được
+Serializer, strict schema validation, configuration provider, health và observability được
 tách riêng vì chúng đang phục vụ trực tiếp các yêu cầu vận hành production.
 Không tạo command bus, result wrapper hay summarizer khi chưa có use case.
+
+Mỗi backend định nghĩa typed config riêng dựa trên `BaseSTMBackendConfig`.
+Provider đọc environment hiện tại chỉ phục vụ Redis ở chế độ chạy standalone.
+Khi tích hợp vào Agent production, Agent Platform sở hữu nguồn environment/secret,
+global composition root và lựa chọn backend; Platform đăng ký các creator được
+bật rồi gọi `await factory.create(config)`. STM không phụ thuộc ngược vào Platform.
+
+STM tiếp tục sở hữu `RepositoryOperationEvent` và
+`RepositoryOperationObserver` vì chúng mô tả semantics của STM repository.
+Agent Platform sở hữu sampling, correlation, credential, exporter và global
+telemetry configuration, rồi inject observer implementation vào
+`factory.create(config, observer=...)`.
+
+Tương tự, STM sở hữu `RedisHealthCheck` và `STMHealthCheck` vì chỉ STM biết
+backend phải hỗ trợ những capability nào. `STMContainer` xuất đúng một kết quả
+health cấp component có tên `stm`. Agent Platform sở hữu việc chạy song song và
+tổng hợp health của STM, LLM, Tool Runtime cùng các component khác thành global
+readiness; STM không tạo global health endpoint hoặc policy degraded mode.
 
 ---
 

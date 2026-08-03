@@ -10,12 +10,15 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.13,<3",
-    "redis>=8.1,<9",
 ]
 
 [project.optional-dependencies]
+redis = [
+    "redis>=8.1,<9",
+]
 dev = [
     "mypy>=1.17,<2",
+    "redis>=8.1,<9",
     "ruff>=0.12,<1",
 ]
 

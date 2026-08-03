@@ -133,7 +133,7 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       outline: none;
-      background: var(--bg);
+      background: var(--surface-2);
       color: var(--text);
     }
     .search:focus { border-color: var(--primary); }
@@ -389,7 +389,7 @@
       padding: .9rem 1rem;
       border: 1px dashed var(--border);
       border-radius: 12px;
-      background: var(--bg);
+      background: var(--surface-2);
     }
     .class-name {
       color: var(--primary);
@@ -514,6 +514,7 @@
         <div class="nav-title">Bắt đầu</div>
         <a href="#overview">1. Bức tranh tổng thể</a>
         <a href="#runtime-flow">2. Luồng chạy thật</a>
+        <a href="#core-flow">2B. Core flow chi tiết</a>
         <a href="#reading-order">3. Thứ tự đọc</a>
         <a href="#folder-map">4. Bản đồ folder</a>
         <div class="nav-title">Đi từng khu vực</div>
@@ -581,11 +582,11 @@
             <tr><th>Khu vực code</th><th>Ví dụ đời thường</th><th>Trách nhiệm</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>configuration/</code></td><td>Tờ thông tin địa chỉ kho</td><td>Host, port, password, TTL, pool limit…</td></tr>
-            <tr><td><code>bootstrap/</code></td><td>Người mở cửa và lắp đội làm việc</td><td>Tạo Redis client, repository, manager và quản lý shutdown.</td></tr>
+            <tr><td><code>configuration/</code></td><td>Mẫu hợp đồng cấu hình</td><td>Định nghĩa contract config trung lập backend; không chứa host/password Redis.</td></tr>
+            <tr><td><code>bootstrap/</code></td><td>Người chọn đội và bàn giao ca</td><td>Chọn backend creator, dựng facade/container và quản lý shutdown.</td></tr>
             <tr><td><code>application/</code></td><td>Lễ tân / quản lý ca</td><td>Nhận yêu cầu và điều phối use case.</td></tr>
             <tr><td><code>domain/</code></td><td>Mẫu hồ sơ và nội quy nghiệp vụ</td><td>Dữ liệu hợp lệ phải có hình dạng và quan hệ thế nào.</td></tr>
-            <tr><td><code>infrastructure/</code></td><td>Nhân viên kho và phương tiện</td><td>Nói chuyện trực tiếp với Redis, JSON, logging.</td></tr>
+            <tr><td><code>infrastructure/</code></td><td>Nhân viên kho và phương tiện</td><td>Giữ Redis config/loader/backend, nói chuyện với Redis, JSON và logging.</td></tr>
             <tr><td><code>scripts/</code></td><td>Dụng cụ kiểm tra của kỹ thuật viên</td><td>Kiểm tra kết nối và tạo dữ liệu demo.</td></tr>
             <tr><td><code>tests/</code></td><td>Đội kiểm định</td><td>Chứng minh từng phần và toàn hệ thống chạy đúng.</td></tr>
           </tbody>
@@ -608,8 +609,9 @@
         <div class="flow" aria-label="Luồng khởi động">
           <span class="flow-step">main.py</span><span class="arrow">→</span>
           <span class="flow-step">check script</span><span class="arrow">→</span>
-          <span class="flow-step">load settings</span><span class="arrow">→</span>
-          <span class="flow-step">build_application</span><span class="arrow">→</span>
+          <span class="flow-step">load Redis config</span><span class="arrow">→</span>
+          <span class="flow-step">register backend</span><span class="arrow">→</span>
+          <span class="flow-step">factory.create</span><span class="arrow">→</span>
           <span class="flow-step">Redis client</span><span class="arrow">→</span>
           <span class="flow-step">Repository</span><span class="arrow">→</span>
           <span class="flow-step">MemoryManager</span>
@@ -620,13 +622,13 @@
             <div><strong>Chương trình bắt đầu</strong><p><code>main.py</code> gọi script kiểm tra Redis Cloud.</p></div>
           </div>
           <div class="read-step file-card">
-            <div><strong>Đọc cấu hình</strong><p><code>EnvironmentSettingsProvider</code> lấy biến môi trường và tạo object settings đã validate.</p></div>
+            <div><strong>Đọc cấu hình standalone</strong><p><code>EnvironmentRedisSTMBackendConfigLoader</code> lấy biến môi trường và tạo <code>RedisSTMBackendConfig</code> đã validate.</p></div>
           </div>
           <div class="read-step file-card">
-            <div><strong>Lắp hệ thống</strong><p><code>build_application()</code> tạo Redis client, repository, health check và manager.</p></div>
+            <div><strong>Lắp component STM</strong><p>Host tạo <code>STMFactory</code>, gọi <code>register_redis_backend(factory)</code>, rồi <code>await factory.create(config)</code>. Redis creator tạo client/repository/health; factory lõi tạo manager và container.</p></div>
           </div>
           <div class="read-step file-card">
-            <div><strong>Kiểm tra kho</strong><p><code>container.readiness()</code> dùng Redis <code>PING</code> để biết dependency đã sẵn sàng.</p></div>
+            <div><strong>Kiểm tra STM</strong><p><code>container.health_check.check()</code> trả một kết quả tên <code>stm</code>; bên trong nó dùng Redis probe để kiểm tra <code>PING</code> và quyền GET/SET/EVAL rồi cleanup.</p></div>
           </div>
           <div class="read-step file-card">
             <div><strong>Tạo hồ sơ</strong><p><code>manager.initialize(session_id)</code> tạo aggregate mặc định và yêu cầu repository lưu.</p></div>
@@ -635,11 +637,260 @@
             <div><strong>Ghi Redis</strong><p><code>RedisMemoryRepository.create()</code> serialize JSON rồi dùng <code>SET NX EX</code>.</p></div>
           </div>
           <div class="read-step file-card">
-            <div><strong>Đọc lại</strong><p>Repository lấy JSON, migrate schema cũ nếu cần, validate rồi trả lại <code>ShortTermMemory</code>.</p></div>
+            <div><strong>Đọc lại</strong><p>Repository lấy JSON, yêu cầu đúng schema version hiện tại, validate rồi trả lại <code>ShortTermMemory</code>.</p></div>
           </div>
           <div class="read-step file-card">
             <div><strong>Đóng cửa</strong><p>Khi thoát <code>async with</code>, container đóng Redis connection pool.</p></div>
           </div>
+        </div>
+      </section>
+
+      <section id="core-flow" data-search-section>
+        <div class="section-kicker">02B — Core flow deep dive</div>
+        <h2>Các file core thực sự nằm trên luồng chạy</h2>
+        <p class="lead">
+          Đây là phần nên đọc kỹ nhất. Một file được xem là “core của luồng” khi
+          dữ liệu hoặc quyền điều khiển bắt buộc phải đi qua nó trong lúc khởi
+          động, cập nhật STM, kiểm tra health hoặc shutdown. Các model nhỏ như
+          <code>Constraint</code>, <code>ToolState</code> vẫn quan trọng về schema,
+          nhưng không quyết định đường đi của chương trình nên được giải thích ở
+          phần Domain phía sau.
+        </p>
+
+        <div class="callout">
+          <strong>Ba pha cần nhớ:</strong>
+          startup dựng object graph; request dùng <code>MemoryManager</code> để
+          đọc–validate–ghi aggregate; shutdown để <code>STMContainer</code> đóng
+          resource do backend đã tạo.
+        </div>
+
+        <h3>Pha 1 — Startup và dependency wiring</h3>
+        <div class="flow" aria-label="Core startup flow">
+          <span class="flow-step">environment.py</span><span class="arrow">→</span>
+          <span class="flow-step">settings.py</span><span class="arrow">→</span>
+          <span class="flow-step">STMFactory</span><span class="arrow">→</span>
+          <span class="flow-step">redis/backend.py</span><span class="arrow">→</span>
+          <span class="flow-step">STMBackendRuntime</span><span class="arrow">→</span>
+          <span class="flow-step">STMContainer</span>
+        </div>
+
+        <div class="grid">
+          <article class="file-card">
+            <div class="badges"><span class="badge config">CONFIG CONTRACT</span></div>
+            <h3><code>configuration/base.py</code></h3>
+            <span class="path">src/agent_stm/configuration/base.py</span>
+            <p><strong>Vai trò:</strong> định nghĩa <code>BaseSTMBackendConfig</code>, kiểu đầu vào chung duy nhất mà factory lõi chấp nhận. Contract chỉ yêu cầu backend công bố <code>provider</code>.</p>
+            <div class="class-box">
+              <p><strong>Nhận:</strong> không đọc environment và không biết Redis.</p>
+              <p><strong>Cung cấp:</strong> một điểm chung để factory kiểm tra type và lấy provider ID.</p>
+              <p><strong>Ranh giới:</strong> host, password, TTL phải nằm trong config cụ thể của từng backend.</p>
+            </div>
+            <details><summary>Tại sao file này tồn tại?</summary><div>Nếu PostgreSQL được thêm vào, nó tạo <code>PostgresSTMBackendConfig</code> kế thừa base này. Factory lõi không cần import cả Redis lẫn PostgreSQL.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">REDIS CONFIG</span></div>
+            <h3><code>redis/environment.py</code> và <code>redis/settings.py</code></h3>
+            <span class="path">src/agent_stm/infrastructure/redis/</span>
+            <p><strong><code>environment.py</code>:</strong> adapter standalone chuyển chuỗi trong <code>os.environ</code> thành bool/int/float rồi tạo typed config.</p>
+            <p><strong><code>settings.py</code>:</strong> validate endpoint, TLS, timeout, pool size, key prefix, TTL, payload budget và retry policy.</p>
+            <div class="class-box">
+              <p><strong>Đầu vào:</strong> environment variables hoặc dictionary injected khi test.</p>
+              <p><strong>Đầu ra:</strong> <code>RedisSTMBackendConfig</code> đã validate; property <code>provider</code> của object trả về <code>"redis"</code>.</p>
+              <p><strong>Không làm:</strong> chưa kết nối Redis và không tạo repository.</p>
+            </div>
+            <details><summary>Khi có Agent Platform thì sao?</summary><div>Platform có thể bỏ qua environment loader, tự đọc Vault/Kubernetes/config service và tạo <code>RedisSTMBackendConfig</code> trực tiếp. Typed config vẫn được giữ.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge app">THE FACTORY</span></div>
+            <h3><code>bootstrap/factory.py</code></h3>
+            <span class="path">src/agent_stm/bootstrap/factory.py</span>
+            <p><strong>Vai trò:</strong> factory trung lập backend. Đây là file duy nhất trong source mang tên <code>factory.py</code>.</p>
+            <div class="class-box">
+              <p><strong><code>register(...)</code>:</strong> lưu cặp provider → config class + async creator trong registry của chính factory instance.</p>
+              <p><strong><code>create(config)</code>:</strong> lấy <code>config.provider</code>, kiểm tra đúng config class, await creator rồi dựng <code>MemoryManager</code>, <code>STMHealthCheck</code> và <code>STMContainer</code>.</p>
+              <p><strong>Đầu ra:</strong> API runtime trung lập backend là <code>STMContainer</code>.</p>
+            </div>
+            <details><summary>Factory không làm gì?</summary><div>Nó không import Redis, không đọc environment, không tạo Redis client và không chứa nhánh <code>if redis / elif postgres</code>. Backend selection đến từ registration.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">CONCRETE BACKEND</span></div>
+            <h3><code>infrastructure/redis/backend.py</code></h3>
+            <span class="path">src/agent_stm/infrastructure/redis/backend.py</span>
+            <p><strong>Vai trò:</strong> composition code riêng của Redis; đây không phải factory tổng quát.</p>
+            <div class="class-box">
+              <p><strong><code>register_redis_backend()</code>:</strong> đăng ký <code>RedisSTMBackendConfig</code> và <code>create_redis_backend</code> vào <code>STMFactory</code>.</p>
+              <p><strong><code>create_redis_backend()</code>:</strong> tạo Redis client/pool object, repository, Redis health probe và shutdown hook.</p>
+              <p><strong><code>build_redis_repository()</code>:</strong> inject config và observer; dùng logging observer khi host không cung cấp.</p>
+            </div>
+            <details><summary>Nếu construction lỗi?</summary><div>Nếu đã tạo Redis client nhưng bước dựng repository/health lỗi, hàm đóng client trước khi ném lỗi tiếp, tránh rò resource.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge app">BACKEND HANDOFF</span></div>
+            <h3><code>bootstrap/backend_runtime.py</code></h3>
+            <span class="path">src/agent_stm/bootstrap/backend_runtime.py</span>
+            <p><strong>Vai trò:</strong> object bàn giao giữa concrete backend và factory lõi.</p>
+            <div class="class-box">
+              <p><strong><code>repository</code>:</strong> implementation của <code>MemoryRepository</code>.</p>
+              <p><strong><code>health_check</code>:</strong> probe cụ thể của backend.</p>
+              <p><strong><code>shutdown_hooks</code>:</strong> callback async đóng pool/client theo cách của backend.</p>
+            </div>
+            <details><summary>Tại sao không trả thẳng repository?</summary><div>Repository chưa đủ để chạy production: host còn cần biết STM có usable không và phải đóng connection pool thế nào. Bundle này giữ factory lõi không phụ thuộc API lifecycle riêng của Redis/PostgreSQL.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge app">LIFECYCLE OWNER</span></div>
+            <h3><code>bootstrap/container.py</code></h3>
+            <span class="path">src/agent_stm/bootstrap/container.py</span>
+            <p><strong>Vai trò:</strong> giữ những thứ caller cần trong runtime và sở hữu vòng đời resource STM.</p>
+            <div class="class-box">
+              <p><strong>Công khai:</strong> <code>memory_manager</code> và một <code>health_check</code> cấp STM.</p>
+              <p><strong><code>close()</code>:</strong> gọi shutdown hooks theo thứ tự ngược, thử đóng tất cả và giữ hook lỗi để caller có thể retry.</p>
+              <p><strong><code>async with</code>:</strong> bảo đảm cleanup được gọi khi kết thúc application scope.</p>
+            </div>
+            <details><summary>Container sống bao lâu?</summary><div>Nó nên sống theo vòng đời host application/pod, không tạo lại cho từng HTTP request. Request chỉ dùng lại <code>memory_manager</code>.</div></details>
+          </article>
+        </div>
+
+        <h3>Pha 2 — Một request cập nhật short-term memory</h3>
+        <div class="flow" aria-label="Core data update flow">
+          <span class="flow-step">Agent caller</span><span class="arrow">→</span>
+          <span class="flow-step">MemoryManager</span><span class="arrow">→</span>
+          <span class="flow-step">MemoryRepository</span><span class="arrow">→</span>
+          <span class="flow-step">RedisMemoryRepository</span><span class="arrow">→</span>
+          <span class="flow-step">JsonMemorySerializer</span><span class="arrow">→</span>
+          <span class="flow-step">Redis</span>
+        </div>
+
+        <div class="grid">
+          <article class="file-card">
+            <div class="badges"><span class="badge app">PUBLIC FACADE</span></div>
+            <h3><code>application/memory_manager.py</code></h3>
+            <span class="path">src/agent_stm/application/memory_manager.py</span>
+            <p><strong>Vai trò:</strong> API nghiệp vụ duy nhất mà Agent/API nên gọi. Nó điều phối aggregate, không biết Redis.</p>
+            <div class="class-box">
+              <p><strong><code>initialize()</code>:</strong> validate session ID, tạo STM revision 0 và gọi repository <code>create</code>.</p>
+              <p><strong><code>pre_reasoning_update()</code>:</strong> load → merge user message/goal/task/fact/constraint/question → validate toàn aggregate → save.</p>
+              <p><strong><code>post_reasoning_update()</code>:</strong> load → merge assistant message/tool state/decision/summary → validate → save.</p>
+              <p><strong><code>reset/delete</code>:</strong> vẫn dùng revision hiện tại; delete không lỗi nếu session đã biến mất.</p>
+            </div>
+            <details><summary><code>UNSET</code> để làm gì?</summary><div>Nó phân biệt “caller không gửi field, hãy giữ nguyên” với “caller gửi <code>None</code>, hãy xóa field nullable”. Không có sentinel này thì partial update dễ xóa nhầm dữ liệu.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge app">PORT</span></div>
+            <h3><code>application/interfaces/memory_repository.py</code></h3>
+            <span class="path">src/agent_stm/application/interfaces/memory_repository.py</span>
+            <p><strong>Vai trò:</strong> persistence contract mà application phụ thuộc vào. Đây là đường biên thay backend quan trọng nhất.</p>
+            <div class="class-box">
+              <p><strong><code>create</code>:</strong> chỉ tạo aggregate revision 0 và phải atomic.</p>
+              <p><strong><code>load</code>:</strong> trả aggregate đầy đủ cùng revision hiện tại.</p>
+              <p><strong><code>save/delete</code>:</strong> bắt buộc <code>expected_revision</code> để optimistic locking.</p>
+              <p><strong>Lỗi:</strong> caller nhận STM exceptions ổn định, không nhận Redis exceptions.</p>
+            </div>
+            <details><summary>Backend mới phải làm gì?</summary><div>Implement đủ bốn method và vượt qua cùng repository contract tests. Không được đổi semantics chỉ vì PostgreSQL/DynamoDB có API khác Redis.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge domain">AGGREGATE ROOT</span></div>
+            <h3><code>domain/short_term_memory.py</code></h3>
+            <span class="path">src/agent_stm/domain/short_term_memory.py</span>
+            <p><strong>Vai trò:</strong> nguồn sự thật cho toàn bộ state của một session. Repository lưu cả aggregate, không lưu từng field rời rạc.</p>
+            <div class="class-box">
+              <p><strong>Identity:</strong> <code>session_id</code>.</p>
+              <p><strong>Persistence metadata:</strong> <code>schema_version</code>, <code>revision</code>, <code>last_updated_at</code>.</p>
+              <p><strong>Cross-field validation:</strong> task state phải khớp current task; collection không được trùng stable ID; active temporary facts không được xung đột.</p>
+              <p><strong>Capacity:</strong> collection bị giới hạn để STM không phình prompt và payload vô hạn.</p>
+            </div>
+            <details><summary>Validation chạy lúc nào?</summary><div>Khi tạo mới, khi <code>MemoryManager</code> dựng aggregate sau merge, khi serializer deserialize và khi repository tạo bản revision mới.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">SERIALIZATION BOUNDARY</span></div>
+            <h3><code>serialization/json_memory_serializer.py</code></h3>
+            <span class="path">src/agent_stm/infrastructure/serialization/json_memory_serializer.py</span>
+            <p><strong>Vai trò:</strong> ranh giới giữa domain object đáng tin cậy và JSON persistence chưa đáng tin cậy.</p>
+            <div class="class-box">
+              <p><strong>Serialize:</strong> Pydantic model → compact JSON; cấm NaN/Infinity.</p>
+              <p><strong>Deserialize:</strong> parse JSON, từ chối duplicate key/non-finite number, yêu cầu đúng current schema version rồi mới gọi Pydantic validation.</p>
+              <p><strong>Không migration:</strong> payload thiếu, cũ hoặc mới hơn version hỗ trợ đều bị từ chối rõ ràng.</p>
+            </div>
+            <details><summary>Tại sao không gọi <code>model_validate_json</code> thẳng?</summary><div>Lớp này cần kiểm tra duplicate JSON keys và schema version trước, tránh parser âm thầm lấy giá trị cuối rồi che dữ liệu bất thường.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">REDIS ADAPTER</span></div>
+            <h3><code>redis/redis_memory_repository.py</code></h3>
+            <span class="path">src/agent_stm/infrastructure/redis/redis_memory_repository.py</span>
+            <p><strong>Vai trò:</strong> hiện thực persistence contract bằng Redis nhưng che toàn bộ chi tiết đó khỏi application.</p>
+            <div class="class-box">
+              <p><strong><code>create</code>:</strong> serialize, kiểm tra payload byte budget, dùng <code>SET NX EX</code>.</p>
+              <p><strong><code>load</code>:</strong> <code>GET</code>, chỉ retry connection/timeout đọc với bounded exponential backoff + jitter, deserialize và verify session ID khớp key.</p>
+              <p><strong><code>save</code>:</strong> tạo bản revision +1; Lua script so revision hiện tại rồi ghi atomically và refresh TTL.</p>
+              <p><strong><code>delete</code>:</strong> Lua script chỉ xóa khi revision còn khớp.</p>
+            </div>
+            <details><summary>Tại sao không retry write?</summary><div>Sau network failure, write có thể đã thành công nhưng response bị mất. Replay mù có thể tạo outcome mơ hồ; caller nhận <code>MemoryPersistenceError</code>, reload rồi reconcile.</div></details>
+          </article>
+
+          <article class="file-card">
+            <div class="badges"><span class="badge domain">SCHEMA CONTRACT</span></div>
+            <h3><code>domain/schema.py</code> và <code>domain/limits.py</code></h3>
+            <span class="path">src/agent_stm/domain/</span>
+            <p><strong><code>schema.py</code>:</strong> khai báo version cấu trúc JSON persistence hiện tại; không phải version ứng dụng và không tăng theo từng request.</p>
+            <p><strong><code>limits.py</code>:</strong> tập trung capacity của recent messages, tool states, facts, decisions… để domain và merge logic dùng cùng một luật.</p>
+            <div class="class-box">
+              <p><strong><code>schema_version</code>:</strong> đổi khi cấu trúc persisted data thay đổi.</p>
+              <p><strong><code>revision</code>:</strong> tăng sau mỗi save thành công của một session.</p>
+            </div>
+          </article>
+        </div>
+
+        <h3>Một <code>pre_reasoning_update()</code> đi qua các file thế nào?</h3>
+        <table>
+          <thead><tr><th>Bước</th><th>File chịu trách nhiệm</th><th>Dữ liệu/chuyện xảy ra</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><code>memory_manager.py</code></td><td>Validate <code>session_id</code> và gọi <code>load</code>.</td></tr>
+            <tr><td>2</td><td><code>memory_repository.py</code></td><td><code>MemoryManager</code> gọi qua contract; object repository đã được inject sẽ thực thi method tương ứng.</td></tr>
+            <tr><td>3</td><td><code>redis_memory_repository.py</code></td><td>Tạo key, chạy <code>GET</code>, retry lỗi đọc tạm thời.</td></tr>
+            <tr><td>4</td><td><code>json_memory_serializer.py</code></td><td>JSON → dict → kiểm tra schema → <code>ShortTermMemory</code>.</td></tr>
+            <tr><td>5</td><td><code>short_term_memory.py</code></td><td>Validate quan hệ và collection của aggregate đã load.</td></tr>
+            <tr><td>6</td><td><code>memory_manager.py</code></td><td>Upsert message/fact/constraint theo stable ID, cắt theo limit và validate aggregate mới.</td></tr>
+            <tr><td>7</td><td><code>redis_memory_repository.py</code></td><td>Serialize bản revision +1 rồi chạy Lua CAS với <code>expected_revision</code> cũ.</td></tr>
+            <tr><td>8</td><td><code>MemoryManager</code> → caller</td><td>Trả aggregate persisted có revision mới; conflict thì ném <code>MemoryConflictError</code>.</td></tr>
+          </tbody>
+        </table>
+
+        <h3>Pha 3 — Health, observability và shutdown</h3>
+        <div class="grid three">
+          <article class="file-card">
+            <div class="badges"><span class="badge app">HEALTH CONTRACT</span></div>
+            <h3><code>application/health.py</code></h3>
+            <p><code>STMHealthCheck</code> bọc backend probe thành một kết quả tên <code>stm</code>. Agent Platform chỉ cần aggregate kết quả này với LLM/Tool/Workflow, không cần biết Redis.</p>
+          </article>
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">REDIS PROBE</span></div>
+            <h3><code>redis/health.py</code></h3>
+            <p>Thử PING và capability GET/SET/EVAL trên key tạm, cleanup key rồi trả kết quả credential-safe. Nó kiểm tra khả năng repository thật sự cần, không chỉ kiểm tra TCP còn sống.</p>
+          </article>
+          <article class="file-card">
+            <div class="badges"><span class="badge infra">OBSERVABILITY</span></div>
+            <h3><code>interfaces/observability.py</code></h3>
+            <p>Định nghĩa event/observer trung lập exporter. Redis repository phát event cho backend attempt và repository outcome; observer lỗi bị nuốt để telemetry không thay đổi persistence result.</p>
+          </article>
+        </div>
+
+        <div class="callout warning">
+          <strong>Breakpoint ngắn nhất để hiểu dự án:</strong>
+          đặt lần lượt tại <code>STMFactory.create</code>,
+          <code>create_redis_backend</code>,
+          <code>MemoryManager.pre_reasoning_update</code>,
+          <code>RedisMemoryRepository.load/save</code>,
+          <code>JsonMemorySerializer.deserialize</code> và
+          <code>STMContainer.close</code>. Chạy script demo một lần là thấy cả
+          object wiring, data flow, optimistic locking và cleanup.
         </div>
       </section>
 
@@ -650,12 +901,12 @@
         <ol>
           <li><code>README.md</code> — biết dự án giải quyết việc gì.</li>
           <li><code>main.py</code> và <code>scripts/check_redis_cloud.py</code> — biết ai bắt đầu chương trình.</li>
-          <li><code>configuration/environment.py</code> → <code>configuration/models.py</code> — biết settings từ đâu ra.</li>
-          <li><code>bootstrap/factory.py</code> → <code>bootstrap/container.py</code> — biết object thật được tạo và nối thế nào.</li>
+          <li><code>infrastructure/redis/environment.py</code> → <code>infrastructure/redis/settings.py</code> — biết Redis config standalone từ đâu ra.</li>
+          <li><code>bootstrap/factory.py</code> → <code>infrastructure/redis/backend.py</code> → <code>bootstrap/container.py</code> — biết registry chọn creator và object thật được nối thế nào.</li>
           <li><code>application/memory_manager.py</code> — hiểu các use case chính.</li>
           <li><code>application/interfaces/memory_repository.py</code> — hiểu contract persistence.</li>
           <li><code>domain/short_term_memory.py</code> và các model con — hiểu dữ liệu nghiệp vụ.</li>
-          <li><code>infrastructure/serialization/</code> và <code>schema_migrations.py</code> — hiểu JSON/schema.</li>
+          <li><code>infrastructure/serialization/</code> và <code>domain/schema.py</code> — hiểu JSON/schema contract.</li>
           <li><code>infrastructure/redis/redis_memory_repository.py</code> — hiểu Redis và optimistic locking.</li>
           <li><code>health.py</code>, <code>observability/</code> — hiểu vận hành production.</li>
           <li><code>tests/</code> — xác nhận hiểu đúng hành vi.</li>
@@ -672,8 +923,8 @@
 ├── docs/                       # tài liệu kiến trúc và file bạn đang đọc
 ├── scripts/                    # công cụ vận hành thủ công
 ├── src/agent_stm/
-│   ├── configuration/          # đọc và validate config
-│   ├── bootstrap/              # lắp object thật, sở hữu resource
+│   ├── configuration/          # contract config trung lập backend
+│   ├── bootstrap/              # registry, runtime bundle và container
 │   ├── application/            # use case và interface
 │   ├── domain/                 # model + business invariants
 │   └── infrastructure/         # Redis, JSON, logging
@@ -701,7 +952,7 @@
             <div class="badges"><span class="badge config">BUILD</span></div>
             <h3><code>pyproject.toml</code></h3>
             <span class="path">/pyproject.toml</span>
-            <p>Khai báo tên package, phiên bản Python, dependency <code>pydantic</code>/<code>redis</code>, dev tools Ruff/mypy và quy tắc đóng package.</p>
+            <p>Khai báo tên package, phiên bản Python, dependency lõi <code>pydantic</code>, Redis optional extra, dev tools Ruff/mypy và quy tắc đóng package.</p>
             <div class="analogy"><div class="analogy-icon">📋</div><div><strong>Hồ sơ đăng ký doanh nghiệp</strong><p>Nói dự án tên gì, cần nguyên liệu gì và kiểm định theo tiêu chuẩn nào.</p></div></div>
           </article>
 
@@ -722,7 +973,8 @@
               <li><code>stm_architecture.md</code>: layer, dependency và quyết định kiến trúc chính.</li>
               <li><code>short_term_memory_design.md</code>: thiết kế chi tiết các field/model.</li>
               <li><code>stm_lifecycle_flow.md</code>: dữ liệu thay đổi qua từng bước trong một turn.</li>
-              <li><code>stm_class_diagram.md</code>: quan hệ class nhìn dưới dạng sơ đồ.</li>
+              <li><code>stm_class_diagram.md</code>: source Mermaid gốc; có thể còn mô tả migration cũ.</li>
+              <li><code>stm_class_diagram.html</code>: bản trực quan dễ đọc, có phóng to, thu nhỏ và toàn màn hình cho từng sơ đồ.</li>
               <li><code>project_code_guide.html</code>: tài liệu học tương tác mà bạn đang đọc.</li>
             </ul>
           </article>
@@ -736,8 +988,8 @@
           <article class="file-card">
             <div class="badges"><span class="badge app">PUBLIC PACKAGE API</span></div>
             <h3><code>src/agent_stm/__init__.py</code></h3>
-            <p>Export API cấp cao như <code>MemoryManager</code>, settings,
-              <code>build_application</code> và container. Nhờ đó caller không
+            <p>Export API lõi như <code>MemoryManager</code>, <code>STMFactory</code>
+              và container. Redis config/registration được export từ Redis plugin. Nhờ đó caller không
               phải biết đường dẫn module sâu.</p>
           </article>
 
@@ -752,36 +1004,37 @@
         <div class="section-kicker">06 — Configuration layer</div>
         <h2><code>configuration/</code>: hệ thống cần biết gì để chạy?</h2>
         <p class="lead">
-          Folder này chỉ tạo settings đã validate. Nó không được tự kết nối Redis.
-          Tách như vậy giúp sai host/port bị phát hiện sớm và nguồn config có thể đổi
-          từ environment sang Vault/Kubernetes sau này.
+          Folder lõi này chỉ định nghĩa contract config trung lập backend. Mỗi
+          plugin giữ settings riêng. Khi có Agent Platform, Platform sẽ load
+          environment/Vault/Kubernetes, tạo config backend đã chọn và truyền nó
+          vào <code>STMFactory</code>.
         </p>
 
         <article class="file-card">
           <div class="badges"><span class="badge config">PUBLIC EXPORT</span></div>
           <h3><code>configuration/__init__.py</code></h3>
-          <p>Gom và export các class quan trọng để caller import ngắn gọn. Không chứa logic.</p>
-        </article>
-
-        <article class="file-card">
-          <div class="badges"><span class="badge config">CONTRACT</span></div>
-          <h3><code>configuration/contracts.py</code></h3>
-          <span class="path">src/agent_stm/configuration/contracts.py</span>
-          <div class="class-box">
-            <span class="class-name">SettingsProvider (Protocol)</span>
-            <p>Hợp đồng nói rằng bất kỳ nguồn config nào cũng phải có <code>load() → ApplicationSettings</code>.</p>
-            <div class="analogy"><div class="analogy-icon">📝</div><div><strong>Mẫu đơn chuẩn</strong><p>Điền bằng bút, máy tính hay app đều được, miễn kết quả đúng mẫu.</p></div></div>
-          </div>
+          <p>Export <code>BaseSTMBackendConfig</code>. Không chứa Redis settings hoặc logic kết nối.</p>
         </article>
 
         <article class="file-card">
           <div class="badges"><span class="badge config">MODELS</span></div>
-          <h3><code>configuration/models.py</code></h3>
-          <span class="path">src/agent_stm/configuration/models.py</span>
+          <h3><code>configuration/base.py</code></h3>
+          <span class="path">src/agent_stm/configuration/base.py</span>
+
+          <div class="class-box">
+            <span class="class-name">BaseSTMBackendConfig</span>
+            <p>Base class mà registry chấp nhận. Mỗi backend triển khai property <code>provider</code>; dùng string ID giúp thêm backend mà không sửa enum lõi.</p>
+          </div>
+        </article>
+
+        <article class="file-card">
+          <div class="badges"><span class="badge config">REDIS PLUGIN CONFIG</span></div>
+          <h3><code>infrastructure/redis/settings.py</code></h3>
+          <span class="path">src/agent_stm/infrastructure/redis/settings.py</span>
 
           <div class="class-box">
             <span class="class-name">RedisConnectionSettings</span>
-            <p>Thông tin để tạo Redis connection pool: URL hoặc host/port, username/password, SSL, timeout, health interval và max connections.</p>
+            <p>Thông tin để tạo Redis connection pool: host/port, username/password, SSL, timeout, health interval và max connections.</p>
             <ul>
               <li><code>frozen=True</code>: tạo xong không sửa tùy tiện.</li>
               <li>Password và URL bị loại khỏi <code>repr</code> để giảm nguy cơ lộ secret trong log.</li>
@@ -791,14 +1044,14 @@
           </div>
 
           <div class="class-box">
-            <span class="class-name">ShortTermMemorySettings</span>
-            <p>Policy lưu STM: prefix của Redis key, TTL, số lần retry đọc và delay ban đầu.</p>
+            <span class="class-name">RedisRepositorySettings</span>
+            <p>Policy lưu STM trong Redis: prefix, TTL, giới hạn byte của payload, số lần retry đọc, delay ban đầu và delay tối đa.</p>
             <div class="analogy"><div class="analogy-icon">⏳</div><div><strong>Nội quy lưu hồ sơ</strong><p>Hồ sơ đặt ở kệ nào, giữ bao lâu và thử tìm lại mấy lần khi kho tạm mất điện.</p></div></div>
           </div>
 
           <div class="class-box">
-            <span class="class-name">ApplicationSettings</span>
-            <p>Object cấp cao gom <code>RedisConnectionSettings</code> và <code>ShortTermMemorySettings</code> thành một snapshot cấu hình hoàn chỉnh.</p>
+            <span class="class-name">RedisSTMBackendConfig</span>
+            <p>Config hoàn chỉnh thuộc riêng Redis plugin: connection, repository policy và <code>APP_ENV</code>. Nó kế thừa <code>BaseSTMBackendConfig</code> và trả provider <code>redis</code>.</p>
           </div>
 
           <details>
@@ -809,11 +1062,11 @@
 
         <article class="file-card">
           <div class="badges"><span class="badge config">ADAPTER</span></div>
-          <h3><code>configuration/environment.py</code></h3>
-          <span class="path">src/agent_stm/configuration/environment.py</span>
+          <h3><code>infrastructure/redis/environment.py</code></h3>
+          <span class="path">src/agent_stm/infrastructure/redis/environment.py</span>
           <div class="class-box">
-            <span class="class-name">EnvironmentSettingsProvider</span>
-            <p>Implementation hiện tại của <code>SettingsProvider</code>. Nó đọc <code>os.environ</code>, parse string thành bool/int/float rồi tạo settings.</p>
+            <span class="class-name">EnvironmentRedisSTMBackendConfigLoader</span>
+            <p>Adapter standalone đọc <code>os.environ</code>, parse string thành bool/int/float rồi tạo <code>RedisSTMBackendConfig</code>. Agent Platform có thể bỏ qua loader này và tạo config từ hệ thống config chung.</p>
             <p>Có thể inject một dictionary vào constructor để unit test mà không sửa environment thật.</p>
           </div>
           <table>
@@ -828,12 +1081,12 @@
       </section>
 
       <section id="bootstrap" data-search-section>
-        <div class="section-kicker">07 — Composition root</div>
+        <div class="section-kicker">07 — STM component factory</div>
         <h2><code>bootstrap/</code>: lắp ráp object thật và quản lý vòng đời</h2>
         <p class="lead">
-          Đây là nơi duy nhất được biết đồng thời cả settings, Redis adapter và
-          <code>MemoryManager</code>. Nó nối các dependency lại, nhưng không chứa
-          business rule.
+          Factory lõi chỉ biết config/repository/health contract. Redis plugin
+          giữ phần wiring cụ thể. Host composition root chọn backend bằng đăng
+          ký rõ ràng, không có global registry ngầm.
         </p>
 
         <article class="file-card">
@@ -841,16 +1094,16 @@
           <h3><code>bootstrap/factory.py</code></h3>
           <span class="path">src/agent_stm/bootstrap/factory.py</span>
           <div class="class-box">
-            <span class="class-name">build_application(settings)</span>
-            <p>Hàm tổng: tạo Redis client → repository → manager → health service → container.</p>
+            <span class="class-name">STMFactory.register(...)</span>
+            <p>Đăng ký provider ID, config class và async creator trên một factory instance. Trùng provider bị từ chối.</p>
           </div>
           <div class="class-box">
-            <span class="class-name">create_redis_client(settings)</span>
-            <p>Tạo connection pool bằng URL hoặc host/port. Đây là nơi duy nhất trong source gọi constructor Redis.</p>
+            <span class="class-name">await STMFactory.create(config)</span>
+            <p>Kiểm tra provider/config type, await creator tương ứng rồi bọc repository/health/shutdown hook trong manager và container. File này không import Redis.</p>
           </div>
           <div class="class-box">
-            <span class="class-name">build_redis_repository(settings, redis)</span>
-            <p>Chuyển application settings thành Redis repository settings, gắn serializer/observer mặc định rồi tạo adapter.</p>
+            <span class="class-name">infrastructure/redis/backend.py</span>
+            <p><code>register_redis_backend</code> đăng ký plugin; <code>create_redis_backend</code> tạo Redis client, repository, health probe và trả <code>STMBackendRuntime</code>.</p>
           </div>
           <div class="analogy"><div class="analogy-icon">🧩</div><div><strong>Trưởng ca xếp đội hình</strong><p>Lấy địa chỉ kho, gọi nhân viên kho, giao người đó cho lễ tân và trao cả đội cho quản lý ca.</p></div></div>
         </article>
@@ -860,30 +1113,32 @@
           <h3><code>bootstrap/container.py</code></h3>
           <span class="path">src/agent_stm/bootstrap/container.py</span>
           <div class="class-box">
-            <span class="class-name">AsyncCloseable (Protocol)</span>
-            <p>Object nào có <code>async aclose()</code> thì container có thể quản lý và đóng nó.</p>
+            <span class="class-name">AsyncShutdownHook</span>
+            <p>Callback async trung lập backend. Redis đưa <code>redis.aclose</code>; PostgreSQL tương lai có thể đưa callback đóng pool của nó.</p>
           </div>
           <div class="class-box">
-            <span class="class-name">ApplicationContainer</span>
-            <p>Giữ <code>memory_manager</code>, health service và các resource như Redis pool.</p>
+            <span class="class-name">STMContainer</span>
+            <p>Giữ <code>memory_manager</code>, health check và các shutdown hook trung lập backend.</p>
             <ul>
-              <li><code>readiness()</code>: hỏi dependency có sẵn sàng không.</li>
-              <li><code>close()</code>: đóng resource theo thứ tự ngược, thử đóng hết kể cả khi một resource lỗi.</li>
+              <li><code>health_check</code>: xuất đúng một check cấp STM để host gọi hoặc aggregate.</li>
+              <li><code>close()</code>: gọi hook theo thứ tự ngược, thử hết kể cả khi một hook lỗi.</li>
               <li><code>__aenter__/__aexit__</code>: cho phép dùng <code>async with</code>.</li>
             </ul>
           </div>
-          <pre>async with build_application(settings) as app:
+          <pre>factory = STMFactory()
+register_redis_backend(factory)
+async with await factory.create(config) as app:
     manager = app.memory_manager
     await manager.initialize("session-123")
 # Redis pool tự được đóng ở đây</pre>
           <div class="callout">
-            Container sống theo vòng đời application, không tạo lại cho từng request.
+            STM container sống theo vòng đời host application, không tạo lại cho từng request.
           </div>
         </article>
 
         <article class="file-card">
           <h3><code>bootstrap/__init__.py</code></h3>
-          <p>Export container và các factory function. Nó tạo public import path gọn như <code>from agent_stm.bootstrap import build_application</code>.</p>
+          <p>Export <code>STMFactory</code>, <code>STMBackendRuntime</code>, shutdown hook và container. Concrete Redis plugin không được import ngược vào đây.</p>
         </article>
       </section>
 
@@ -939,33 +1194,32 @@
         </article>
 
         <article class="file-card">
-          <div class="badges"><span class="badge app">SCHEMA EVOLUTION</span></div>
-          <h3><code>application/schema_migrations.py</code></h3>
+          <div class="badges"><span class="badge app">SCHEMA CONTRACT</span></div>
+          <h3><code>domain/schema.py</code></h3>
           <div class="class-box">
-            <span class="class-name">migrate_memory_payload()</span>
-            <p>Nhìn <code>schema_version</code> trong JSON và chạy từng migration cho tới version hiện tại. Payload không có version được xem là legacy version 0.</p>
+            <span class="class-name">CURRENT_SCHEMA_VERSION</span>
+            <p>Phiên bản cấu trúc JSON duy nhất mà app hiện tại chấp nhận. Project mới không tự migration payload cũ.</p>
           </div>
           <div class="class-box">
-            <span class="class-name">_migrate_v0_to_v1()</span>
-            <p>Migration đầu tiên: thêm <code>schema_version = 1</code>.</p>
+            <span class="class-name">Strict version check</span>
+            <p>Payload thiếu version, cũ hơn hoặc mới hơn đều bị từ chối trước domain validation.</p>
           </div>
-          <div class="analogy"><div class="analogy-icon">🗂️</div><div><strong>Đổi mẫu giấy</strong><p>Hồ sơ cũ thiếu ô “phiên bản mẫu”; nhân viên thêm ô đó trước khi nhập vào quy trình mới.</p></div></div>
+          <div class="analogy"><div class="analogy-icon">🏷️</div><div><strong>Đúng mẫu hiện tại</strong><p>Kho chỉ nhận hồ sơ có đúng nhãn schema đang dùng; không tự đoán hoặc sửa mẫu cũ.</p></div></div>
         </article>
 
         <article class="file-card">
           <div class="badges"><span class="badge app">HEALTH</span></div>
           <h3><code>application/health.py</code></h3>
-          <div class="class-box"><span class="class-name">HealthCheckResult</span><p>Kết quả của một dependency: tên, healthy hay không, latency và detail an toàn.</p></div>
-          <div class="class-box"><span class="class-name">ReadinessReport</span><p>Gom nhiều kết quả. <code>ready=True</code> khi có check và tất cả đều healthy.</p></div>
+          <div class="class-box"><span class="class-name">HealthCheckResult</span><p>Kết quả credential-safe của một dependency hoặc component: tên, healthy, latency và detail rút gọn.</p></div>
           <div class="class-box"><span class="class-name">HealthCheck (Protocol)</span><p>Contract cho bất kỳ check nào có async <code>check()</code>.</p></div>
-          <div class="class-box"><span class="class-name">HealthService</span><p>Chạy đồng thời mọi health check bằng <code>asyncio.gather</code> rồi tạo report.</p></div>
+          <div class="class-box"><span class="class-name">STMHealthCheck</span><p>Bọc backend probe thành đúng một kết quả <code>name="stm"</code>. Agent Platform tương lai chịu trách nhiệm chạy song song và aggregate check của STM, LLM, Tool Runtime cùng các component khác.</p></div>
         </article>
 
         <article class="file-card">
           <div class="badges"><span class="badge app">OBSERVABILITY PORT</span></div>
           <h3><code>application/interfaces/observability.py</code></h3>
           <div class="class-box"><span class="class-name">RepositoryOperationEvent</span><p>Dữ liệu đo một persistence attempt: backend, operation, outcome, duration, attempt và error type.</p></div>
-          <div class="class-box"><span class="class-name">RepositoryOperationObserver (Protocol)</span><p>Contract nhận event. Có thể implement bằng logging, Prometheus hoặc OpenTelemetry.</p></div>
+          <div class="class-box"><span class="class-name">RepositoryOperationObserver (Protocol)</span><p>Contract STM sở hữu để phát event mà không phụ thuộc vendor. Agent Platform có thể inject implementation dùng Prometheus hoặc OpenTelemetry.</p></div>
           <div class="class-box"><span class="class-name">NoOpRepositoryOperationObserver</span><p>Observer “không làm gì”, dùng khi host không cần telemetry.</p></div>
         </article>
 
@@ -1128,23 +1382,13 @@
         </p>
 
         <article class="file-card">
-          <div class="badges"><span class="badge infra">REDIS POLICY</span></div>
-          <h3><code>infrastructure/redis/config.py</code></h3>
-          <div class="class-box">
-            <span class="class-name">RedisRepositorySettings</span>
-            <p>Policy adapter cần trực tiếp: key prefix, TTL, read retry attempts và retry delay. Constructor validate các giá trị.</p>
-          </div>
-          <p><code>RedisConfig</code> là alias tương thích ngược để code cũ chưa bị vỡ.</p>
-        </article>
-
-        <article class="file-card">
           <div class="badges"><span class="badge infra">SERIALIZATION</span></div>
           <h3><code>infrastructure/serialization/json_memory_serializer.py</code></h3>
           <div class="class-box">
             <span class="class-name">JsonMemorySerializer</span>
             <ul>
               <li><code>serialize()</code>: Pydantic model → JSON string.</li>
-              <li><code>deserialize()</code>: JSON → dictionary → migration → Pydantic validation → domain object.</li>
+              <li><code>deserialize()</code>: JSON → kiểm tra đúng schema version → Pydantic validation → domain object.</li>
             </ul>
           </div>
           <div class="analogy"><div class="analogy-icon">🌐</div><div><strong>Phiên dịch viên</strong><p>Domain nói bằng object Python, Redis hiểu bytes/string; serializer dịch giữa hai bên.</p></div></div>
@@ -1177,13 +1421,13 @@
         <article class="file-card">
           <div class="badges"><span class="badge infra">HEALTH ADAPTER</span></div>
           <h3><code>infrastructure/redis/health.py</code></h3>
-          <div class="class-box"><span class="class-name">RedisHealthCheck</span><p>Gọi <code>PING</code>, đo latency và chuyển Redis operational error thành kết quả unhealthy không lộ endpoint/password.</p></div>
+          <div class="class-box"><span class="class-name">RedisHealthCheck</span><p>Gọi <code>PING</code>, kiểm tra quyền GET/SET/EVAL bằng key probe có TTL, cleanup, đo latency và chuyển lỗi Redis thành kết quả unhealthy không lộ endpoint/password.</p></div>
         </article>
 
         <article class="file-card">
           <div class="badges"><span class="badge infra">LOGGING ADAPTER</span></div>
           <h3><code>infrastructure/observability/logging_observer.py</code></h3>
-          <div class="class-box"><span class="class-name">LoggingRepositoryOperationObserver</span><p>Nhận repository event và gửi vào Python logging với structured fields. Success dùng DEBUG, retry WARNING, error ERROR.</p></div>
+          <div class="class-box"><span class="class-name">LoggingRepositoryOperationObserver</span><p>Adapter standalone nhận event và ghi structured log qua logging do host cấu hình. Nó không tự cài handler/exporter; Agent Platform sở hữu global telemetry configuration và có thể inject observer production khác.</p></div>
         </article>
 
         <article class="file-card">
@@ -1237,17 +1481,17 @@
           </article>
           <article class="file-card">
             <h3><code>tests/unit/application/test_health.py</code></h3>
-            <p><strong>StaticHealthCheck:</strong> fake health check trả một kết quả cố định.</p>
-            <p><strong>HealthServiceTests:</strong> kiểm tra aggregate readiness.</p>
-            <p><strong>ApplicationContainerTests:</strong> kiểm tra resource lifecycle và close failure.</p>
+            <p><strong>StaticHealthCheck:</strong> fake dependency check trả một kết quả cố định.</p>
+            <p><strong>STMHealthCheckTests:</strong> kiểm tra backend result được bọc thành một kết quả tên <code>stm</code> và không làm lộ error message.</p>
+            <p><strong>STMContainerTests:</strong> kiểm tra resource lifecycle và close failure.</p>
           </article>
           <article class="file-card">
             <h3><code>tests/unit/application/test_memory_repository_contract.py</code></h3>
             <p><strong>InMemoryRepositoryContractTests:</strong> chạy bộ repository contract trên in-memory test double.</p>
           </article>
           <article class="file-card">
-            <h3><code>tests/unit/application/test_schema_migrations.py</code></h3>
-            <p><strong>SchemaMigrationTests:</strong> kiểm tra payload legacy, future schema và không mutate input.</p>
+            <h3><code>tests/unit/infrastructure/test_json_memory_serializer.py</code></h3>
+            <p><strong>JsonMemorySerializerTests:</strong> kiểm tra round-trip schema hiện tại và từ chối payload thiếu/cũ/mới version.</p>
           </article>
           <article class="file-card">
             <h3><code>tests/unit/domain/test_domain_models.py</code></h3>
@@ -1256,29 +1500,29 @@
           <article class="file-card">
             <h3><code>tests/unit/configuration/test_environment_settings.py</code></h3>
             <p><strong>RedisConnectionSettingsTests:</strong> validation và không lộ secret qua repr.</p>
-            <p><strong>EnvironmentSettingsProviderTests:</strong> parse env, URL mode, missing/invalid values.</p>
+            <p><strong>EnvironmentRedisSTMBackendConfigLoaderTests:</strong> parse host/port/credentials, TLS default và missing/invalid values.</p>
           </article>
           <article class="file-card">
             <h3><code>tests/unit/infrastructure/test_redis_memory_repository.py</code></h3>
-            <p><strong>RedisConfigTests:</strong> validation adapter settings.</p>
+            <p><strong>RedisRepositorySettingsTests:</strong> validation repository settings thuộc configuration.</p>
             <p><strong>RedisMemoryRepositoryTests:</strong> Redis command, Lua status, serialization, retry và observer.</p>
             <p><strong>RecordingObserver / FailingObserver:</strong> fake telemetry để chứng minh observer hoạt động và không làm hỏng persistence.</p>
             <p><code>payload_json()</code> là helper tạo JSON payload cho test.</p>
           </article>
           <article class="file-card">
             <h3><code>tests/unit/infrastructure/test_redis_health.py</code></h3>
-            <p><strong>RedisHealthCheckTests:</strong> kiểm tra healthy PING và cách Redis error trở thành kết quả unhealthy an toàn.</p>
+            <p><strong>RedisHealthCheckTests:</strong> kiểm tra PING + capability probe và cách Redis error trở thành kết quả unhealthy an toàn.</p>
           </article>
         </div>
 
         <article class="file-card">
           <h3><code>tests/integration/redis/test_redis_memory_repository_integration.py</code></h3>
-          <div class="class-box"><span class="class-name">RedisMemoryRepositoryIntegrationTests</span><p>Chạy contract trên Redis thật, thêm kiểm tra TTL và migration payload legacy. Mỗi test có prefix ngẫu nhiên và cleanup bằng SCAN.</p></div>
+          <div class="class-box"><span class="class-name">RedisMemoryRepositoryIntegrationTests</span><p>Chỉ chạy khi <code>RUN_REDIS_INTEGRATION_TESTS=true</code> và <code>APP_ENV=test</code>. Test contract trên Redis riêng, dùng prefix ngẫu nhiên và cleanup bằng SCAN.</p></div>
         </article>
 
         <article class="file-card">
           <h3><code>tests/architecture/test_dependency_boundaries.py</code></h3>
-          <div class="class-box"><span class="class-name">DependencyBoundaryTests</span><p>Parse import bằng AST và ngăn domain/application phụ thuộc sai chiều, ngăn repository interface lộ Redis, ngăn Redis client được tạo ngoài composition root.</p></div>
+          <div class="class-box"><span class="class-name">DependencyBoundaryTests</span><p>Parse import bằng AST và ngăn domain/application phụ thuộc sai chiều, ngăn repository interface lộ Redis, ngăn Redis client được tạo ngoài STM component factory.</p></div>
           <p><code>imported_modules()</code> là helper đọc AST và thu thập import của từng file.</p>
         </article>
 
@@ -1298,7 +1542,7 @@
         <div class="numbered">
           <div class="read-step file-card"><div><strong>Caller tạo domain object</strong><p>API/Agent tạo <code>RecentMessage</code>, có message ID, role user, content và timestamp.</p></div></div>
           <div class="read-step file-card"><div><strong>Gọi MemoryManager</strong><p>Caller gọi <code>pre_reasoning_update(session_id, user_message, ...)</code>.</p></div></div>
-          <div class="read-step file-card"><div><strong>Load hồ sơ</strong><p>Manager gọi <code>repository.load()</code>. Redis adapter GET JSON, serializer migrate + validate thành <code>ShortTermMemory</code>.</p></div></div>
+          <div class="read-step file-card"><div><strong>Load hồ sơ</strong><p>Manager gọi <code>repository.load()</code>. Redis adapter GET JSON, serializer kiểm tra version + validate thành <code>ShortTermMemory</code>.</p></div></div>
           <div class="read-step file-card"><div><strong>Merge dữ liệu</strong><p><code>_merge_bounded()</code> thêm message mới, upsert fact/constraint và giữ đúng capacity.</p></div></div>
           <div class="read-step file-card"><div><strong>Validate toàn aggregate</strong><p><code>_validated_update()</code> chạy lại mọi Pydantic rule, nên không có trạng thái dở dang được save.</p></div></div>
           <div class="read-step file-card"><div><strong>Optimistic save</strong><p>Manager gửi revision đã load làm <code>expected_revision</code>. Lua chỉ ghi nếu revision Redis vẫn giống.</p></div></div>
@@ -1325,7 +1569,7 @@ print(updated.revision)  # revision mới sau save thành công</pre>
           <tr><td>Dependency injection</td><td>Đưa dependency từ bên ngoài vào constructor, thay vì class tự tạo dependency.</td></tr>
           <tr><td>Interface / ABC / Protocol</td><td>Hợp đồng mô tả khả năng cần có, tách “cần làm gì” khỏi “làm bằng công nghệ nào”.</td></tr>
           <tr><td>Adapter</td><td>Implementation nối contract nội bộ với công nghệ bên ngoài, ví dụ RedisMemoryRepository.</td></tr>
-          <tr><td>Composition root</td><td>Một nơi tập trung tạo và nối các object thật: bootstrap/factory.py.</td></tr>
+          <tr><td>STM component factory</td><td>Nơi tập trung tạo và nối object của riêng STM: bootstrap/factory.py. Global composition root của Agent Platform sẽ gọi factory này.</td></tr>
           <tr><td>Aggregate root</td><td>Object đứng đầu một nhóm dữ liệu phải nhất quán: ShortTermMemory.</td></tr>
           <tr><td>Repository</td><td>Lớp che chi tiết lưu trữ và làm việc bằng domain object.</td></tr>
           <tr><td>DTO / event</td><td>Object nhỏ chỉ mang dữ liệu, ví dụ RepositoryOperationEvent.</td></tr>
@@ -1333,7 +1577,7 @@ print(updated.revision)  # revision mới sau save thành công</pre>
           <tr><td>Optimistic locking</td><td>Chỉ ghi nếu revision chưa đổi; tránh writer cũ ghi đè writer mới.</td></tr>
           <tr><td>Idempotent</td><td>Gọi nhiều lần vẫn cho cùng kết quả mong muốn, ví dụ delete session đã mất vẫn thành công.</td></tr>
           <tr><td>Serialization</td><td>Đổi object thành JSON/bytes để lưu; deserialize là chiều ngược lại.</td></tr>
-          <tr><td>Schema migration</td><td>Chuyển dữ liệu cấu trúc cũ sang cấu trúc mới trước khi sử dụng.</td></tr>
+          <tr><td>Schema version</td><td>Phiên bản cấu trúc JSON persisted; app hiện tại chỉ chấp nhận đúng version đang hỗ trợ.</td></tr>
           <tr><td>Readiness</td><td>Ứng dụng và dependency đã sẵn sàng nhận traffic hay chưa.</td></tr>
           <tr><td>Observability</td><td>Dữ liệu giúp quan sát hệ thống: log, metric, trace, duration, outcome.</td></tr>
           <tr><td>Test double</td><td>Object thay thế dependency thật trong test, như InMemoryRepository.</td></tr>
@@ -1359,7 +1603,8 @@ print(updated.revision)  # revision mới sau save thành công</pre>
         <p class="lead">Tick từng mục; trạng thái được lưu trong trình duyệt của máy bạn.</p>
         <ul class="checklist" id="studyChecklist">
           <li><label><input type="checkbox"><span>Tôi giải thích được vì sao caller chỉ dùng MemoryManager.</span></label></li>
-          <li><label><input type="checkbox"><span>Tôi đi được luồng EnvironmentSettingsProvider → build_application → container.</span></label></li>
+          <li><label><input type="checkbox"><span>Tôi đi được luồng Redis config loader → register backend → STMFactory.create → STMContainer.</span></label></li>
+          <li><label><input type="checkbox"><span>Tôi giải thích được vai trò khác nhau của STMFactory, Redis backend module và STMBackendRuntime.</span></label></li>
           <li><label><input type="checkbox"><span>Tôi phân biệt configuration và bootstrap.</span></label></li>
           <li><label><input type="checkbox"><span>Tôi phân biệt application và domain.</span></label></li>
           <li><label><input type="checkbox"><span>Tôi phân biệt schema_version và revision.</span></label></li>
@@ -1370,7 +1615,7 @@ print(updated.revision)  # revision mới sau save thành công</pre>
           <li><label><input type="checkbox"><span>Tôi đọc được contract test và biết backend mới phải vượt qua nó.</span></label></li>
         </ul>
         <div class="callout success">
-          Nếu bạn giải thích được mười câu trên bằng lời của mình, bạn đã hiểu
+          Nếu bạn giải thích được các mục trên bằng lời của mình, bạn đã hiểu
           kiến trúc dự án chứ không chỉ nhớ tên file.
         </div>
       </section>

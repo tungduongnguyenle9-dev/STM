@@ -2,8 +2,8 @@
 
 import unittest
 
-from agent_stm.configuration import (
-    EnvironmentSettingsProvider,
+from agent_stm.infrastructure.redis import (
+    EnvironmentRedisSTMBackendConfigLoader,
     RedisConnectionSettings,
 )
 
@@ -25,10 +25,27 @@ class RedisConnectionSettingsTests(unittest.TestCase):
                 port=6379,
             )
 
+    def test_client_options_use_explicit_connection_fields(self) -> None:
+        settings = RedisConnectionSettings(
+            host="redis.example.com",
+            port=16379,
+            username="app",
+            password="secret",
+            ssl=True,
+        )
 
-class EnvironmentSettingsProviderTests(unittest.TestCase):
+        options = settings.client_options()
+
+        self.assertEqual(options["host"], "redis.example.com")
+        self.assertEqual(options["port"], 16379)
+        self.assertEqual(options["username"], "app")
+        self.assertEqual(options["password"], "secret")
+        self.assertTrue(options["ssl"])
+
+
+class EnvironmentRedisSTMBackendConfigLoaderTests(unittest.TestCase):
     def test_loads_and_types_explicit_environment(self) -> None:
-        provider = EnvironmentSettingsProvider(
+        provider = EnvironmentRedisSTMBackendConfigLoader(
             {
                 "REDIS_HOST": "redis.example.com",
                 "REDIS_PORT": "16379",
@@ -44,29 +61,47 @@ class EnvironmentSettingsProviderTests(unittest.TestCase):
 
         settings = provider.load()
 
-        self.assertEqual(settings.redis.host, "redis.example.com")
-        self.assertEqual(settings.redis.port, 16379)
-        self.assertTrue(settings.redis.ssl)
-        self.assertEqual(settings.redis.max_connections, 40)
-        self.assertEqual(settings.stm.key_prefix, "company:stm:")
-        self.assertEqual(settings.stm.ttl_seconds, 900)
-        self.assertEqual(settings.stm.read_retry_attempts, 4)
+        self.assertEqual(settings.connection.host, "redis.example.com")
+        self.assertEqual(settings.connection.port, 16379)
+        self.assertTrue(settings.connection.ssl)
+        self.assertEqual(settings.connection.max_connections, 40)
+        self.assertEqual(settings.repository.key_prefix, "company:stm:")
+        self.assertEqual(settings.repository.ttl_seconds, 900)
+        self.assertEqual(settings.repository.read_retry_attempts, 4)
 
-    def test_url_configuration_does_not_require_host(self) -> None:
-        settings = EnvironmentSettingsProvider(
-            {"STM_REDIS_URL": "redis://localhost:6379/0"}
+    def test_tls_is_secure_by_default(self) -> None:
+        settings = EnvironmentRedisSTMBackendConfigLoader(
+            {
+                "REDIS_HOST": "redis.example.com",
+                "REDIS_PORT": "6379",
+            }
         ).load()
 
-        self.assertEqual(settings.redis.url, "redis://localhost:6379/0")
-        self.assertIsNone(settings.redis.host)
+        self.assertTrue(settings.connection.ssl)
+
+    def test_production_requires_tls(self) -> None:
+        with self.assertRaisesRegex(ValueError, "TLS is required"):
+            EnvironmentRedisSTMBackendConfigLoader(
+                {
+                    "APP_ENV": "production",
+                    "REDIS_HOST": "redis.example.com",
+                    "REDIS_PORT": "6379",
+                    "REDIS_SSL": "false",
+                }
+            ).load()
 
     def test_missing_connection_configuration_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "REDIS_HOST"):
-            EnvironmentSettingsProvider({}).load()
+            EnvironmentRedisSTMBackendConfigLoader({}).load()
+
+        with self.assertRaisesRegex(ValueError, "REDIS_PORT"):
+            EnvironmentRedisSTMBackendConfigLoader(
+                {"REDIS_HOST": "localhost"}
+            ).load()
 
     def test_invalid_boolean_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "REDIS_SSL"):
-            EnvironmentSettingsProvider(
+            EnvironmentRedisSTMBackendConfigLoader(
                 {
                     "REDIS_HOST": "localhost",
                     "REDIS_PORT": "6379",

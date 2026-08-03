@@ -1,14 +1,18 @@
 """Validation tests for the STM aggregate and child models."""
 
 import unittest
+from datetime import datetime
 
 from pydantic import ValidationError
 
+from agent_stm.domain.conversation_summary import ConversationSummary
 from agent_stm.domain.enums import FactStatus, FactValueType
 from agent_stm.domain.open_question import OpenQuestion
+from agent_stm.domain.recent_message import RecentMessage
 from agent_stm.domain.short_term_memory import ShortTermMemory
 from agent_stm.domain.task_state import TaskState
 from agent_stm.domain.temporary_fact import TemporaryFact
+from agent_stm.domain.tool_state import ToolState
 from tests.helpers import NOW, make_memory, make_task, make_task_state
 
 
@@ -93,6 +97,16 @@ class OpenQuestionTests(unittest.TestCase):
                 asked_at=NOW,
             )
 
+    def test_partial_answer_requires_content(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "must include answer"):
+            OpenQuestion(
+                question_id="q-1",
+                question="Continue?",
+                status="partially_answered",
+                answered_at=NOW,
+                asked_at=NOW,
+            )
+
 
 class TemporaryFactTests(unittest.TestCase):
     def test_value_must_match_declared_type(self) -> None:
@@ -137,6 +151,60 @@ class TemporaryFactTests(unittest.TestCase):
                     created_at=NOW,
                 )
                 self.assertEqual(fact.value, value)
+
+    def test_non_finite_numbers_are_rejected(self) -> None:
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                TemporaryFact(
+                    fact_id="fact-1",
+                    key="number",
+                    value=value,
+                    value_type="number",
+                    source="user",
+                    created_at=NOW,
+                )
+
+
+class ToolStateTests(unittest.TestCase):
+    def test_completed_tool_requires_completion_metadata(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "completed_at"):
+            ToolState(
+                tool_call_id="tool-1",
+                tool_name="search",
+                status="success",
+                called_at=NOW,
+            )
+
+        with self.assertRaisesRegex(ValidationError, "error_message"):
+            ToolState(
+                tool_call_id="tool-1",
+                tool_name="search",
+                status="failed",
+                called_at=NOW,
+                completed_at=NOW,
+            )
+
+
+class RecentMessageTests(unittest.TestCase):
+    def test_tool_messages_require_consistent_role_and_call_id(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "tool_result"):
+            RecentMessage(
+                message_id="message-1",
+                role="assistant",
+                content="result",
+                message_type="tool_result",
+                created_at=NOW,
+            )
+
+        message = RecentMessage(
+            message_id="message-2",
+            role="tool",
+            content="result",
+            message_type="tool_result",
+            tool_call_id="tool-1",
+            created_at=NOW,
+        )
+        self.assertEqual(message.tool_call_id, "tool-1")
 
 
 class ShortTermMemoryTests(unittest.TestCase):
@@ -242,4 +310,40 @@ class ShortTermMemoryTests(unittest.TestCase):
                 session_id="session-1",
                 recent_messages=messages,
                 last_updated_at=NOW,
+            )
+
+    def test_duplicate_collection_identifiers_are_rejected(self) -> None:
+        message = {
+            "message_id": "message-1",
+            "role": "user",
+            "content": "content",
+            "created_at": NOW,
+        }
+        with self.assertRaisesRegex(ValidationError, "unique identifiers"):
+            ShortTermMemory(
+                session_id="session-1",
+                recent_messages=[message, message],
+                last_updated_at=NOW,
+            )
+
+    def test_naive_datetimes_and_extra_fields_are_rejected(self) -> None:
+        with self.assertRaises(ValidationError):
+            ShortTermMemory(
+                session_id="session-1",
+                last_updated_at=datetime(2026, 7, 31),
+            )
+
+        with self.assertRaisesRegex(ValidationError, "Extra inputs"):
+            ShortTermMemory(
+                session_id="session-1",
+                last_updated_at=NOW,
+                unexpected=True,
+            )
+
+    def test_summary_content_is_bounded(self) -> None:
+        with self.assertRaises(ValidationError):
+            ConversationSummary(
+                summary_id="summary-1",
+                content="x" * 16_001,
+                created_at=NOW,
             )
