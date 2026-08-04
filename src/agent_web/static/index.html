@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Local OpenAI agent with Redis short-term memory and tools"
+    />
+    <title>Lattice — Local Agent</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Agent information">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">L</span>
+          <div>
+            <p class="eyebrow">LOCAL AGENT / 01</p>
+            <h1>Lattice</h1>
+          </div>
+        </div>
+
+        <button class="new-chat-button" id="new-chat" type="button">
+          <span aria-hidden="true">＋</span>
+          New conversation
+        </button>
+
+        <div class="sidebar-section session-panel">
+          <p class="section-label">Active session</p>
+          <code id="session-id">—</code>
+        </div>
+
+        <div class="sidebar-section system-map">
+          <p class="section-label">Runtime</p>
+          <div class="runtime-node">
+            <span class="node-index">01</span>
+            <span>OpenAI</span>
+            <small>reasoning</small>
+          </div>
+          <span class="connector" aria-hidden="true"></span>
+          <div class="runtime-node">
+            <span class="node-index">02</span>
+            <span>Tools</span>
+            <small>execution</small>
+          </div>
+          <span class="connector" aria-hidden="true"></span>
+          <div class="runtime-node">
+            <span class="node-index">03</span>
+            <span>Redis STM</span>
+            <small>context</small>
+          </div>
+        </div>
+
+        <div class="server-status" id="server-status" role="status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-copy">
+            <strong>Checking runtime</strong>
+            <small>Local connection</small>
+          </span>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">SHORT-TERM MEMORY ENABLED</p>
+            <h2>Conversation workspace</h2>
+          </div>
+          <div class="topbar-meta">
+            <span class="model-chip" id="model-chip">MODEL / READY</span>
+            <button
+              class="mobile-new-chat"
+              id="mobile-new-chat"
+              type="button"
+              aria-label="Start a new conversation"
+            >
+              ＋
+            </button>
+          </div>
+        </header>
+
+        <section class="conversation" id="conversation" aria-live="polite">
+          <div class="welcome-state" id="welcome-state">
+            <div class="welcome-orbit" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <p class="eyebrow">SYSTEM ONLINE</p>
+            <h3>What should we work through?</h3>
+            <p>
+              Your conversation is retained in bounded Redis memory. The model
+              can call registered tools when a fresher answer is needed.
+            </p>
+            <div class="prompt-grid">
+              <button
+                class="prompt-card"
+                type="button"
+                data-prompt="What time is it now in Ho Chi Minh City? Use the available tool."
+              >
+                <span class="prompt-number">01</span>
+                <strong>Check local time</strong>
+                <small>Exercise the real tool loop</small>
+              </button>
+              <button
+                class="prompt-card"
+                type="button"
+                data-prompt="Explain how short-term memory is used in this agent architecture."
+              >
+                <span class="prompt-number">02</span>
+                <strong>Inspect the architecture</strong>
+                <small>Continue with retained context</small>
+              </button>
+            </div>
+          </div>
+          <div class="message-list" id="message-list"></div>
+        </section>
+
+        <footer class="composer-wrap">
+          <form class="composer" id="chat-form">
+            <textarea
+              id="message-input"
+              name="message"
+              rows="1"
+              maxlength="4000"
+              placeholder="Message the local agent…"
+              aria-label="Message"
+              required
+            ></textarea>
+            <button class="send-button" id="send-button" type="submit">
+              <span>Send</span>
+              <span class="send-arrow" aria-hidden="true">↗</span>
+            </button>
+          </form>
+          <div class="composer-meta">
+            <span>Enter to send · Shift + Enter for new line</span>
+            <span id="turn-meta">LOCAL / PRIVATE</span>
+          </div>
+        </footer>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="alert" aria-live="assertive"></div>
+  </body>
+</html>

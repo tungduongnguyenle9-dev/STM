@@ -1,6 +1,7 @@
 """Application facade for short-term memory lifecycle operations."""
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, TypeVar
 
@@ -44,6 +45,16 @@ class _UnsetType:
 
 
 UNSET: Final = _UnsetType()
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredMemoryCollections:
+    """Complete reconciled collections replacing incremental STM projections."""
+
+    constraints: Sequence[Constraint]
+    temporary_facts: Sequence[TemporaryFact]
+    open_questions: Sequence[OpenQuestion]
+    decision_log: Sequence[DecisionLogItem]
 
 
 def _merge_bounded(
@@ -193,6 +204,7 @@ class MemoryManager:
         session_id: str,
         assistant_message: RecentMessage,
         *,
+        user_goal: str | None | _UnsetType = UNSET,
         current_task: CurrentTask | None | _UnsetType = UNSET,
         task_state: TaskState | _UnsetType = UNSET,
         tool_state_updates: Sequence[ToolState] | None = None,
@@ -202,6 +214,7 @@ class MemoryManager:
         open_question_updates: Sequence[OpenQuestion] | None = None,
         decision_log_updates: Sequence[DecisionLogItem] | None = None,
         conversation_summary: ConversationSummary | None | _UnsetType = UNSET,
+        structured_collections: StructuredMemoryCollections | None = None,
     ) -> ShortTermMemory:
         """Apply caller-supplied state produced after reasoning."""
 
@@ -217,8 +230,63 @@ class MemoryManager:
             )
         else:
             resolved_task_state = task_state
+        if structured_collections is not None and any(
+            updates is not None
+            for updates in (
+                constraint_updates,
+                temporary_fact_updates,
+                open_question_updates,
+                decision_log_updates,
+            )
+        ):
+            raise ValueError(
+                "structured_collections cannot be combined with collection updates"
+            )
+        constraints = (
+            list(structured_collections.constraints)
+            if structured_collections is not None
+            else _merge_bounded(
+                memory.constraints,
+                constraint_updates,
+                identity=lambda constraint: constraint.constraint_id,
+                max_items=MAX_CONSTRAINTS,
+            )
+        )
+        temporary_facts = (
+            list(structured_collections.temporary_facts)
+            if structured_collections is not None
+            else _merge_bounded(
+                memory.temporary_facts,
+                temporary_fact_updates,
+                identity=lambda fact: fact.fact_id,
+                max_items=MAX_TEMPORARY_FACTS,
+            )
+        )
+        open_questions = (
+            list(structured_collections.open_questions)
+            if structured_collections is not None
+            else _merge_bounded(
+                memory.open_questions,
+                open_question_updates,
+                identity=lambda question: question.question_id,
+                max_items=MAX_OPEN_QUESTIONS,
+            )
+        )
+        decision_log = (
+            list(structured_collections.decision_log)
+            if structured_collections is not None
+            else _merge_bounded(
+                memory.decision_log,
+                decision_log_updates,
+                identity=lambda decision: decision.decision_id,
+                max_items=MAX_DECISION_LOG_ITEMS,
+            )
+        )
         updated_memory = _validated_update(
             memory,
+            user_goal=(
+                memory.user_goal if isinstance(user_goal, _UnsetType) else user_goal
+            ),
             current_task=resolved_current_task,
             conversation_summary=(
                 memory.conversation_summary
@@ -244,30 +312,10 @@ class MemoryManager:
                 identity=lambda group: group.execution_group_id,
                 max_items=MAX_TOOL_EXECUTION_GROUPS,
             ),
-            constraints=_merge_bounded(
-                memory.constraints,
-                constraint_updates,
-                identity=lambda constraint: constraint.constraint_id,
-                max_items=MAX_CONSTRAINTS,
-            ),
-            temporary_facts=_merge_bounded(
-                memory.temporary_facts,
-                temporary_fact_updates,
-                identity=lambda fact: fact.fact_id,
-                max_items=MAX_TEMPORARY_FACTS,
-            ),
-            open_questions=_merge_bounded(
-                memory.open_questions,
-                open_question_updates,
-                identity=lambda question: question.question_id,
-                max_items=MAX_OPEN_QUESTIONS,
-            ),
-            decision_log=_merge_bounded(
-                memory.decision_log,
-                decision_log_updates,
-                identity=lambda decision: decision.decision_id,
-                max_items=MAX_DECISION_LOG_ITEMS,
-            ),
+            constraints=constraints,
+            temporary_facts=temporary_facts,
+            open_questions=open_questions,
+            decision_log=decision_log,
             last_updated_at=datetime.now(UTC),
         )
         return await self._repository.save(
@@ -286,6 +334,27 @@ class MemoryManager:
         )
         return await self._repository.save(
             reset_memory,
+            expected_revision=memory.revision,
+        )
+
+    async def update_user_goal(
+        self,
+        session_id: str,
+        user_goal: str,
+    ) -> ShortTermMemory:
+        """Update user goal if not already set."""
+
+        memory = await self.load(session_id)
+        if memory.user_goal:
+            return memory
+
+        updated_memory = _validated_update(
+            memory,
+            user_goal=user_goal,
+            last_updated_at=datetime.now(UTC),
+        )
+        return await self._repository.save(
+            updated_memory,
             expected_revision=memory.revision,
         )
 

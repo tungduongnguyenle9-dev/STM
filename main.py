@@ -1,6 +1,6 @@
-"""Convenience entry point for the Redis/STM readiness check."""
+"""Convenience entry point for a real OpenAI-backed agent turn."""
 
-from scripts.check_redis_cloud import main
+from scripts.run_agent import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

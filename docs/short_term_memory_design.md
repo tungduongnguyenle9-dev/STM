@@ -1800,8 +1800,9 @@ project-root/
 ├── pyproject.toml
 ├── README.md
 ├── docs/
+│   ├── project_report.html
 │   ├── short_term_memory_design.md
-│   └── stm_lifecycle_flow.md
+│   └── stm_class_diagram.html
 │
 ├── src/
 │   └── agent_stm/

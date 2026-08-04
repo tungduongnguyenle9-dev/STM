@@ -5,7 +5,10 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from agent_stm.application.memory_manager import MemoryManager
+from agent_stm.application.memory_manager import (
+    MemoryManager,
+    StructuredMemoryCollections,
+)
 from agent_stm.domain.constraint import Constraint
 from agent_stm.domain.conversation_summary import ConversationSummary
 from agent_stm.domain.decision_log import DecisionLogItem
@@ -231,6 +234,62 @@ class MemoryManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updated.tool_execution_groups, [group])
         self.assertEqual(updated.decision_log, [decision])
         self.assertEqual(updated.conversation_summary, summary)
+
+    async def test_post_reasoning_atomically_replaces_structured_collections(
+        self,
+    ) -> None:
+        memory = make_memory(with_task=True)
+        memory.decision_log = [
+            DecisionLogItem(
+                decision_id="obsolete",
+                decision="Obsolete decision",
+                created_at=NOW,
+            )
+        ]
+        replacement = DecisionLogItem(
+            decision_id="current",
+            decision="Current decision",
+            created_at=NOW,
+        )
+        self.repository.memories[memory.session_id] = memory
+
+        updated = await self.manager.post_reasoning_update(
+            memory.session_id,
+            make_message("assistant-1", role="assistant"),
+            structured_collections=StructuredMemoryCollections(
+                constraints=(),
+                temporary_facts=(),
+                open_questions=(),
+                decision_log=(replacement,),
+            ),
+        )
+
+        self.assertEqual(updated.decision_log, [replacement])
+        self.assertEqual(updated.constraints, [])
+        self.assertEqual(updated.temporary_facts, [])
+        self.assertEqual(updated.open_questions, [])
+
+    async def test_post_reasoning_rejects_mixed_collection_modes(self) -> None:
+        memory = make_memory(with_task=True)
+        self.repository.memories[memory.session_id] = memory
+        decision = DecisionLogItem(
+            decision_id="decision-1",
+            decision="Current decision",
+            created_at=NOW,
+        )
+
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            await self.manager.post_reasoning_update(
+                memory.session_id,
+                make_message("assistant-1", role="assistant"),
+                decision_log_updates=(decision,),
+                structured_collections=StructuredMemoryCollections(
+                    constraints=(),
+                    temporary_facts=(),
+                    open_questions=(),
+                    decision_log=(),
+                ),
+            )
 
     async def test_post_reasoning_bounds_tool_state_to_five(self) -> None:
         memory = make_memory()

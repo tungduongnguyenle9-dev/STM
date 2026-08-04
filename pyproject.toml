@@ -5,10 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agent-stm"
 version = "0.1.0"
-description = "Framework-neutral short-term memory component for AI agents"
+description = "Extensible AI agent platform with STM, LLM, and tool runtime"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "openai>=2.52,<3",
     "pydantic>=2.13,<3",
 ]
 
@@ -16,10 +17,19 @@ dependencies = [
 redis = [
     "redis>=8.1,<9",
 ]
+web = [
+    "fastapi>=0.116,<1",
+    "python-dotenv>=1.1,<2",
+    "uvicorn>=0.35,<1",
+]
 dev = [
+    "fastapi>=0.116,<1",
+    "httpx>=0.28,<1",
     "mypy>=1.17,<2",
+    "python-dotenv>=1.1,<2",
     "redis>=8.1,<9",
     "ruff>=0.12,<1",
+    "uvicorn>=0.35,<1",
 ]
 
 [tool.setuptools]
@@ -29,12 +39,24 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
+agent_llm = ["py.typed"]
+agent_orchestration = ["py.typed"]
+agent_platform = ["py.typed"]
 agent_stm = ["py.typed"]
+agent_tools = ["py.typed"]
+agent_web = ["py.typed", "static/*"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
-packages = ["agent_stm"]
+packages = [
+    "agent_llm",
+    "agent_orchestration",
+    "agent_platform",
+    "agent_stm",
+    "agent_tools",
+    "agent_web",
+]
 
 [tool.ruff]
 target-version = "py312"

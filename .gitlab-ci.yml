@@ -16,7 +16,7 @@ quality:
   stage: quality
   script:
     - python -m ruff check src scripts tests main.py
-    - python -m mypy src/agent_stm
+    - python -m mypy src/agent_stm src/agent_llm src/agent_tools src/agent_orchestration src/agent_platform
     - python -m unittest discover -v
 
 redis-integration:

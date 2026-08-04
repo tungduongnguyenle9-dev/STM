@@ -1,4 +1,4 @@
-"""Static dependency-boundary tests from stm_architecture.md."""
+"""Static dependency-boundary tests for the STM component."""
 
 import ast
 import unittest
